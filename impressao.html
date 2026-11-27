@@ -16,7 +16,7 @@
   <main>
     <section class="painel" aria-labelledby="title">
       <h1 id="title">Imprimir notas emitidas</h1>
-      <p>Consulte pela data de geração e reúna os DANFSe baixados do portal em um PDF.</p>
+      <p id="instrucao">Consulte pela data de geração e visualize os resumos em uma folha por nota.</p>
       <form id="periodo">
         <label for="inicio">Data inicial<input id="inicio" type="date" required></label>
         <label for="fim">Data final<input id="fim" type="date" required></label>
@@ -24,8 +24,8 @@
       </form>
       <div id="lista" hidden>
         <p id="quantidade"></p>
-        <p>Abra cada página da lista e use <strong>Download DANFS-e</strong> no menu da nota. Conclua a validação que o portal solicitar.</p>
-        <ul id="paginas"></ul>
+        <button id="compactar" type="button">Gerar prévia em 1 folha por nota</button>
+        <details><summary>Páginas no portal</summary><ul id="paginas"></ul></details>
       </div>
       <form id="montar">
         <label for="arquivos">DANFSe baixados do portal<input id="arquivos" type="file" accept="application/pdf,.pdf" multiple required></label>
@@ -34,6 +34,7 @@
       <button id="cancelar" type="button" class="secundario" hidden>Cancelar</button>
       <progress id="progresso" aria-label="Andamento da preparação" hidden></progress>
       <p id="estado" role="status" aria-live="polite"></p>
+      <button id="imprimir-resumos" type="button" hidden>Imprimir / salvar em PDF</button>
       <div id="acoes" hidden>
         <a id="abrir" class="botao" target="_blank" rel="noopener">Abrir PDF para imprimir ↗</a>
         <a id="baixar" class="botao secundario" download>Baixar PDF</a>
@@ -41,6 +42,7 @@
       </div>
     </section>
     <iframe id="previa" title="Prévia do lote de notas emitidas" hidden></iframe>
+    <section id="folhas" aria-label="Prévia das folhas" hidden></section>
   </main>
 </body>
 </html>

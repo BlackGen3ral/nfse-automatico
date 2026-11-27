@@ -1,6 +1,9 @@
 (() => {
-  if (location.origin !== "https://www.nfse.gov.br" ||
-      !/^\/EmissorNacional\/Notas\/Emitidas\/?$/i.test(location.pathname)) return;
+  const issued = /^\/EmissorNacional\/Notas\/Emitidas\/?$/i.test(location.pathname);
+  const view = /^\/EmissorNacional\/Notas\/Visualizar\/Index\/[a-z0-9]+$/i.test(location.pathname);
+  const printable = "/EmissorNacional/Notas/Visualizar/Impressao";
+  const printLink = () => document.querySelector('a[href*="/Notas/Visualizar/Impressao?"]');
+  if (location.origin !== "https://www.nfse.gov.br" || (!issued && !view)) return;
   chrome.runtime.onConnect.addListener(port => {
     if (port.name !== "nfse:issued-print") return;
     const cancellation = new AbortController();
@@ -8,10 +11,13 @@
     port.onMessage.addListener(async request => {
       const reply = value => { if (!cancellation.signal.aborted) port.postMessage(value); };
       try {
-        const url = new URL(request.url);
-        if (url.origin !== location.origin || !/^\/EmissorNacional\/Notas\/Emitidas$/i.test(url.pathname) ||
-            url.username || url.password) {
-          reply({error:"O endereço solicitado está fora de Notas emitidas."});
+        const target = request.current && view ? printLink()?.href : request.url;
+        const url = new URL(target);
+        const isPrint = url.pathname === printable && !!url.searchParams.get("chave");
+        const isListOrView = issued && (/^\/EmissorNacional\/Notas\/Emitidas$/i.test(url.pathname) ||
+          /^\/EmissorNacional\/Notas\/Visualizar\/Index\/[a-z0-9]+$/i.test(url.pathname));
+        if (url.origin !== location.origin || (!isPrint && !isListOrView) || url.username || url.password) {
+          reply({error:"Endereço de visualização inválido."});
           return;
         }
         const response = await fetch(url, {
@@ -21,37 +27,44 @@
           signal: AbortSignal.any([cancellation.signal, AbortSignal.timeout(45_000)]),
         });
         if (response.type === "opaqueredirect" || [401, 403].includes(response.status)) {
-          reply({error:"O portal recusou o acesso. Confira a sessão na aba Notas emitidas e tente novamente."});
+          reply({error:"O portal recusou o acesso. Confira a sessão na aba original e tente novamente."});
           return;
         }
         if (!response.ok) {
           reply({error:"O portal respondeu com erro " + response.status + ". Tente novamente."});
           return;
         }
-        reply({html:await response.text()});
+        const html = await response.text();
+        if (!cancellation.signal.aborted) reply({html,key:request.current ? location.pathname.split("/").at(-1) : null});
       } catch (error) {
         reply({error:error.name === "TimeoutError" ? "O portal demorou para responder." : "Falha ao consultar o portal. Confira a conexão."});
       }
     });
   });
   const filter = document.getElementById("datafim")?.closest("form");
-  const filterButton = [...(filter || document).querySelectorAll("button")]
+  const filterButton = view ? printLink() : [...(filter || document).querySelectorAll("button")]
     .find(button => button.textContent.trim() === "Filtrar");
   if (!filterButton || document.getElementById("nfse-print-batch")) return;
   const button = document.createElement("button");
   button.type = "button";
   button.id = "nfse-print-batch";
   button.className = "btn btn-default";
-  button.style.marginInlineStart = "8px";
-  button.textContent = "Imprimir notas em lote";
-  filterButton.after(button);
+  button.textContent = view ? "Imprimir em 1 folha" : "Imprimir notas em lote";
+  if (view && filterButton.closest("li")) {
+    const item = document.createElement("li");
+    item.append(button);
+    filterButton.closest("li").after(item);
+  } else {
+    button.style.marginInlineStart = "8px";
+    filterButton.after(button);
+  }
   button.addEventListener("click", async () => {
     button.disabled = true;
     try {
       const start = document.getElementById("datainicio")?.value;
       const end = document.getElementById("datafim")?.value;
       const result = await chrome.runtime.sendMessage({type:"nfse:open-issued-print", start, end});
-      if (!result?.ok) button.textContent = "Atualize a extensão para imprimir em lote";
+      if (!result?.ok) button.textContent = "Reabra a extensão para imprimir";
     } catch {
       button.textContent = "Recarregue a página e tente novamente";
     } finally {

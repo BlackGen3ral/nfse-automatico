@@ -1,6 +1,6 @@
 const portal = "https://www.nfse.gov.br";
 const issuedPath = "/EmissorNacional/Notas/Emitidas";
-const pdfPath = /^\/EmissorNacional\/Notas\/Download\/DANFSe\/[^/]+$/i;
+const viewPath = /^\/EmissorNacional\/Notas\/Visualizar\/Index\/[a-z0-9]+$/i;
 const day = 86_400_000;
 
 const element = id => document.getElementById(id);
@@ -15,9 +15,13 @@ const progresso = element("progresso");
 const estado = element("estado");
 const acoes = element("acoes");
 const previa = element("previa");
+const folhas = element("folhas");
+const compactar = element("compactar");
+const imprimir = element("imprimir-resumos");
 let controller;
 let previewUrl;
 let selectedTotal;
+let selectedLinks = [];
 
 const iso = time => new Date(time).toISOString().slice(0, 10);
 const br = value => value.split("-").reverse().join("/");
@@ -27,6 +31,7 @@ function fromBR(value) {
 
 const params = new URL(location.href).searchParams;
 const sourceTab = params.has("tab") ? Number(params.get("tab")) : null;
+const single = params.get("modo") === "nota";
 const now = new Date();
 const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
 inicio.value = fromBR(params.get("start")) || iso(today - 29 * day);
@@ -38,6 +43,9 @@ function setStatus(message, error = false) {
 }
 
 function clearPreview() {
+  imprimir.hidden = folhas.hidden = true;
+  folhas.replaceChildren();
+  document.body.classList.remove("compact-print");
   acoes.hidden = true;
   previa.hidden = true;
   previa.removeAttribute("src");
@@ -49,7 +57,7 @@ function clearPreview() {
 
 function requestPortal(url, signal) {
   signal.throwIfAborted();
-  if (!Number.isInteger(sourceTab)) throw new Error("Abra esta tela pelo botão em Notas emitidas.");
+  if (!Number.isInteger(sourceTab)) throw new Error("Abra esta tela pelo botão de impressão da extensão no portal.");
   return new Promise((resolve, reject) => {
     const port = chrome.tabs.connect(sourceTab, {name:"nfse:issued-print", frameId:0});
     const abort = () => {
@@ -60,7 +68,7 @@ function requestPortal(url, signal) {
     port.onDisconnect.addListener(() => {
       signal.removeEventListener("abort", abort);
       void chrome.runtime.lastError;
-      reject(new Error("Mantenha a aba original em Notas emitidas. Se ela foi fechada ou saiu da lista, reabra a impressão pelo portal."));
+      reject(new Error("Mantenha aberta a aba original do portal. Se ela mudou, reabra a prévia."));
     });
     port.onMessage.addListener(response => {
       signal.removeEventListener("abort", abort);
@@ -68,14 +76,18 @@ function requestPortal(url, signal) {
       if (response.error) reject(new Error(response.error));
       else resolve(response);
     });
-    port.postMessage({url:url.toString()});
+    port.postMessage(url ? {url:url.toString()} : {current:true});
   });
 }
 
-function parseList(html, url, start, end) {
+function parseMarkup(html) {
   const template = document.createElement("template");
   template.innerHTML = html;
-  const page = template.content;
+  return template.content;
+}
+
+function parseList(html, url, start, end) {
+  const page = parseMarkup(html);
   const lower = page.querySelector("#datainicio")?.value;
   const upper = page.querySelector("#datafim")?.value;
   if (lower !== br(start) || upper !== br(end)) {
@@ -92,11 +104,11 @@ function parseList(html, url, start, end) {
     }
     const documents = new Set([...row.querySelectorAll("a[href]")].flatMap(link => {
       const documentUrl = new URL(link.getAttribute("href"), url);
-      return documentUrl.origin === portal && pdfPath.test(documentUrl.pathname) &&
+      return documentUrl.origin === portal && viewPath.test(documentUrl.pathname) &&
         !documentUrl.search && !documentUrl.hash ? [documentUrl.href] : [];
     }));
     if (documents.size !== 1) {
-      throw new Error("O portal não apresentou um link oficial de DANFSe para uma das notas.");
+      throw new Error("O portal não apresentou o link Visualizar para uma das notas.");
     }
     links.push(...documents);
   }
@@ -147,7 +159,105 @@ async function collectLinks(start, end, signal) {
     } while (url);
     for (const link of windowLinks) result.add(link);
   }
-  return {total: result.size, pages};
+  return {links: [...result], total: result.size, pages};
+}
+
+function extractNote(html, key) {
+  const page = parseMarkup(html);
+  const sections = [...page.querySelectorAll(".panel-title")].map(heading => {
+    const panel = heading.closest(".panel");
+    const fields = [...(panel?.querySelectorAll(".form-group") || [])].flatMap(group => {
+      if (group.closest(".panel") !== panel) return [];
+      const label = group.querySelector("label")?.textContent.trim();
+      const field = group.querySelector(".form-control-static, input:not([type=hidden]), textarea, select");
+      const value = (field?.value ?? field?.textContent)?.replace(/\s+/g, " ").trim();
+      if (!label || !value || value === "-") return [];
+      const unit = group.querySelector(".input-group-addon")?.textContent.trim();
+      return [{label, value:unit === "R$" ? unit + " " + value : unit === "%" ? value + "%" : value}];
+    });
+    return {heading:heading.textContent.trim(), fields};
+  }).filter(section => section.fields.length);
+  const identification = sections.find(section => section.heading === "Identificação da NFS-e");
+  const match = identification?.fields.find(field => field.label === "Chave de acesso")?.value;
+  if (match !== key || !sections.some(section => section.heading === "Serviço Prestado")) {
+    throw new Error("O portal não retornou os dados completos da nota.");
+  }
+  return sections;
+}
+
+function textElement(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+function createSheet(sections) {
+  const sheet = document.createElement("article");
+  sheet.className = "folha";
+  const body = document.createElement("div");
+  body.className = "folha-conteudo";
+  body.append(textElement("h2", "Resumo da NFS-e"));
+  body.append(textElement("p", "Dados da visualização do Emissor Nacional · resumo para conferência"));
+  for (const section of sections) {
+    const group = document.createElement("section");
+    const grid = document.createElement("dl");
+    group.append(textElement("h3", section.heading), grid);
+    for (const {label, value} of section.fields) {
+      const pair = document.createElement("div");
+      if (value.length > 90 || label === "Chave de acesso" || /^Descrição do serviço$/i.test(label)) {
+        pair.className = "linha-larga";
+      }
+      pair.append(textElement("dt", label), textElement("dd", value));
+      grid.append(pair);
+    }
+    body.append(group);
+  }
+  sheet.append(body);
+  return sheet;
+}
+
+async function compactPreview(links) {
+  clearPreview();
+  const signal = begin();
+  const sheets = [];
+  try {
+    progresso.max = links.length;
+    progresso.value = 0;
+    for (const [index, link] of links.entries()) {
+      setStatus("Preparando nota " + (index + 1) + " de " + links.length + "…");
+      let data;
+      if (link) {
+        const {html} = await requestPortal(link, signal);
+        const action = parseMarkup(html).querySelector('a[href*="/Notas/Visualizar/Impressao?"]');
+        if (!action) throw new Error("A versão para impressão não apareceu no portal.");
+        const url = new URL(action.getAttribute("href"), link);
+        data = await requestPortal(url, signal);
+        data.key = new URL(link).pathname.split("/").at(-1);
+      } else {
+        data = await requestPortal(null, signal);
+      }
+      sheets.push(createSheet(extractNote(data.html, data.key)));
+      progresso.value = index + 1;
+    }
+    signal.throwIfAborted();
+    folhas.append(...sheets);
+    folhas.hidden = false;
+    for (const sheet of sheets) {
+      const body = sheet.firstElementChild;
+      // Reserva espaço para as margens do driver, inclusive em papel Carta.
+      const available = sheet.clientHeight * 250 / 296;
+      const scale = Math.min(1, available / body.scrollHeight);
+      body.style.zoom = String(scale);
+    }
+    document.body.classList.add("compact-print");
+    imprimir.hidden = false;
+    setStatus(sheets.length === 1 ? "1 nota · 1 folha A4." : sheets.length + " notas · " + sheets.length + " folhas A4.");
+  } catch (error) {
+    clearPreview();
+    setStatus(signal.aborted ? "Preparação cancelada." : "Nota " + (sheets.length + 1) + " · " + error.message, !signal.aborted);
+  } finally {
+    finish();
+  }
 }
 
 async function assemble(files, signal) {
@@ -184,7 +294,7 @@ async function assemble(files, signal) {
 
 function begin() {
   controller = new AbortController();
-  for (const control of [inicio, fim, buscar, arquivos, gerar]) control.disabled = true;
+  for (const control of [inicio, fim, buscar, arquivos, gerar, compactar]) control.disabled = true;
   cancelar.hidden = progresso.hidden = false;
   progresso.removeAttribute("value");
   return controller.signal;
@@ -192,12 +302,13 @@ function begin() {
 
 function finish() {
   controller = undefined;
-  for (const control of [inicio, fim, buscar, arquivos, gerar]) control.disabled = false;
+  for (const control of [inicio, fim, buscar, arquivos, gerar, compactar]) control.disabled = false;
   cancelar.hidden = progresso.hidden = true;
 }
 
 function resetList() {
   selectedTotal = undefined;
+  selectedLinks = [];
   element("lista").hidden = true;
   element("paginas").replaceChildren();
 }
@@ -225,8 +336,9 @@ form.addEventListener("submit", async event => {
   resetList();
   const signal = begin();
   try {
-    const {total, pages} = await collectLinks(start, end, signal);
+    const {total, pages, links} = await collectLinks(start, end, signal);
     selectedTotal = total;
+    selectedLinks = links;
     if (!total) {
       setStatus("Nenhuma nota emitida no período selecionado.");
       return;
@@ -251,6 +363,18 @@ form.addEventListener("submit", async event => {
     finish();
   }
 });
+
+compactar.addEventListener("click", () => {
+  if (!controller && selectedLinks.length) compactPreview(selectedLinks);
+});
+imprimir.addEventListener("click", () => window.print());
+
+if (single) {
+  form.hidden = element("montar").hidden = true;
+  element("title").textContent = "Imprimir em 1 folha";
+  element("instrucao").textContent = "Confira o resumo A4 antes de imprimir ou salvar em PDF.";
+  compactPreview([null]);
+}
 
 element("montar").addEventListener("submit", async event => {
   event.preventDefault();

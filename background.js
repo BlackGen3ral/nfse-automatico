@@ -31,11 +31,15 @@
 
 const key = (id) => "nfseFlow:" + id;
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (message.type !== "nfse:open-issued-print" ||
-      !/^https:\/\/www\.nfse\.gov\.br\/EmissorNacional\/Notas\/Emitidas\/?(?:[?#]|$)/i.test(sender.url || "") ||
-      !Number.isInteger(sender.tab?.id)) return;
+  if (message.type !== "nfse:open-issued-print" || !Number.isInteger(sender.tab?.id)) return;
+  const prefix = /^https:\/\/www\.nfse\.gov\.br\/EmissorNacional\/Notas\//i;
+  if (!prefix.test(sender.url || "")) return;
+  const route = sender.url.replace(prefix, "").split(/[?#]/)[0];
+  const single = /^Visualizar\/Index\/[a-z0-9]+$/i.test(route);
+  if (!single && !/^Emitidas\/?$/i.test(route)) return;
   const page = new URL(chrome.runtime.getURL("impressao.html"));
   page.searchParams.set("tab", sender.tab.id);
+  if (single) page.searchParams.set("modo", "nota");
   for (const key of ["start","end"]) {
     if (typeof message[key] === "string" && /^\d{2}\/\d{2}\/\d{4}$/.test(message[key])) {
       page.searchParams.set(key, message[key]);
