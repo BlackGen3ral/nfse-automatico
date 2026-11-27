@@ -10,6 +10,8 @@ $api = 'https://api.github.com/repos/BlackGen3ral/nfse-automatico'
 $versionPattern = '^\d{1,5}\.\d{1,5}\.\d{1,5}$'
 $paths = @(
     'background.js', 'content.js', 'popup.css', 'popup.html', 'popup.js',
+    'impressao.html', 'impressao.css', 'impressao.js',
+    'vendor/pdf-lib.min.js', 'vendor/pdf-lib-LICENSE.md',
     'icons/icon-16.png', 'icons/icon-32.png', 'icons/icon-48.png', 'icons/icon-128.png',
     'atualizador/ativar.ps1', 'atualizador/atualizar.ps1', 'atualizador/desativar.ps1',
     'manifest.json'
@@ -45,14 +47,14 @@ function Get-BlobHash([byte[]]$bytes) {
     finally { $hash.Dispose() }
 }
 
-function Get-Update($current) {
+function Get-Update($current, [bool]$repair) {
     $head = Invoke-RestMethod "$api/git/ref/heads/main" -Headers $headers -TimeoutSec 20
     $sha = $head.object.sha
     if ($sha -cnotmatch '^[0-9a-f]{40}$') { throw 'Referência inválida no GitHub.' }
     $response = Invoke-WebRequest "https://raw.githubusercontent.com/BlackGen3ral/nfse-automatico/$sha/manifest.json" -UseBasicParsing -Headers $headers -TimeoutSec 20
     $remote = $response.Content | ConvertFrom-Json
     if ($remote.version -notmatch $versionPattern) { throw 'Versão inválida.' }
-    if ([version]$remote.version -le $current) { return }
+    if ([version]$remote.version -lt $current -or ([version]$remote.version -eq $current -and !$repair)) { return }
     if ($remote.manifest_version -ne 3 -or $remote.name -cne 'NFS-e Automático') { throw 'O pacote recebido não é o esperado.' }
 
     $entryPoints = @($remote.action.default_popup, $remote.background.service_worker) + @($remote.content_scripts | ForEach-Object { $_.js; $_.css })
@@ -65,7 +67,8 @@ function Get-Update($current) {
     $files = [ordered]@{}
     foreach ($path in $paths) {
         $entry = $entries.tree | Where-Object { $_.path -ceq $path -and $_.type -eq 'blob' -and $_.mode -eq '100644' }
-        if (!$entry -or $entry.sha -cnotmatch '^[0-9a-f]{40}$' -or $entry.size -gt 524288) { throw "Arquivo inválido: $path" }
+        $sizeLimit = if ($path -ceq 'vendor/pdf-lib.min.js') { 1048576 } else { 524288 }
+        if (!$entry -or $entry.sha -cnotmatch '^[0-9a-f]{40}$' -or $entry.size -gt $sizeLimit) { throw "Arquivo inválido: $path" }
         $blob = Invoke-RestMethod "$api/git/blobs/$($entry.sha)" -Headers $headers -TimeoutSec 20
         if ($blob.encoding -ne 'base64') { throw "Resposta inválida: $path" }
         $bytes = [Convert]::FromBase64String($blob.content)
@@ -85,7 +88,7 @@ function Install-Update($package) {
     }
     $newManifest = [Text.Encoding]::UTF8.GetString($files['manifest.json']).TrimStart([char]0xfeff) | ConvertFrom-Json
     if ($newManifest.version -ne $package.version -or $newManifest.name -cne 'NFS-e Automático') { throw 'Manifesto inválido.' }
-    if (Get-Process -Name chrome,msedge -ErrorAction SilentlyContinue) { return $false }
+    if (Get-Process -Name chrome,msedge,brave -ErrorAction SilentlyContinue) { return $false }
 
     $backup = @{}
     $started = [System.Collections.Generic.List[string]]::new()
@@ -117,22 +120,25 @@ try {
     $local = Read-Json $manifestPath
     if ($local.version -notmatch $versionPattern) { throw 'Versão local inválida.' }
     $current = [version]$local.version
+    $repair = [bool]($paths | Where-Object { !(Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf) } | Select-Object -First 1)
     $status = Read-Json $statusPath
     $checkedAt = $status.checkedAt
     $pending = Read-Json $pendingPath
-    if ($pending -and ($pending.version -notmatch $versionPattern -or [version]$pending.version -le $current)) {
+    if ($pending -and ($pending.version -notmatch $versionPattern -or [version]$pending.version -lt $current -or
+        ([version]$pending.version -eq $current -and !$repair) -or
+        ($paths | Where-Object { !$pending.files.PSObject.Properties[$_] } | Select-Object -First 1))) {
         Remove-Item -LiteralPath $pendingPath
         $pending = $null
     }
     $last = [DateTimeOffset]::MinValue
     [void][DateTimeOffset]::TryParse($checkedAt, [ref]$last)
     $minutes = if ($status.state -eq 'error') { 5 } else { 60 }
-    $checked = $CheckNow -or [DateTimeOffset]::UtcNow -ge $last.AddMinutes($minutes)
+    $checked = $CheckNow -or ($repair -and !$pending) -or [DateTimeOffset]::UtcNow -ge $last.AddMinutes($minutes)
     if ($checked) {
         $checkedAt = [DateTimeOffset]::UtcNow.ToString('o')
         $baseline = if ($pending) { [version]$pending.version } else { $current }
         $download = $null
-        try { $download = Get-Update $baseline }
+        try { $download = Get-Update $baseline ($repair -and !$pending) }
         catch { if (!$pending) { throw } }
         if ($download) {
             Write-Json $pendingPath $download
@@ -146,7 +152,7 @@ try {
         }
         # Aguarda a janela de instalação sem depender do intervalo da tarefa.
         do {
-            while (Get-Process -Name chrome,msedge -ErrorAction SilentlyContinue) {
+            while (Get-Process -Name chrome,msedge,brave -ErrorAction SilentlyContinue) {
                 Start-Sleep -Milliseconds 300
             }
             $installed = Install-Update $pending

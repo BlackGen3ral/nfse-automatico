@@ -30,6 +30,24 @@
 })();
 
 const key = (id) => "nfseFlow:" + id;
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message.type !== "nfse:open-issued-print" ||
+      !/^https:\/\/www\.nfse\.gov\.br\/EmissorNacional\/Notas\/Emitidas\/?(?:[?#]|$)/i.test(sender.url || "") ||
+      !Number.isInteger(sender.tab?.id)) return;
+  const page = new URL(chrome.runtime.getURL("impressao.html"));
+  page.searchParams.set("tab", sender.tab.id);
+  for (const key of ["start","end"]) {
+    if (typeof message[key] === "string" && /^\d{2}\/\d{2}\/\d{4}$/.test(message[key])) {
+      page.searchParams.set(key, message[key]);
+    }
+  }
+  fetch(chrome.runtime.getURL("impressao.html")).then(async response => {
+    if (!response.ok) throw new Error("Página indisponível");
+    await chrome.tabs.create({url:page.href});
+    respond({ok:true});
+  }).catch(() => respond({ok:false}));
+  return true;
+});
 const draftKey = (id) => "nfsePopupDraft:" + id;
 const queues = new Map();
 let draftQueue = Promise.resolve();

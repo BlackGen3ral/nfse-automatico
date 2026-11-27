@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Imprimir notas emitidas · NFS-e Automático</title>
+  <link rel="stylesheet" href="impressao.css">
+  <script src="vendor/pdf-lib.min.js" defer></script>
+  <script src="impressao.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <div class="marca"><img src="icons/icon-48.png" alt="" width="36" height="36"> NFS-e Automático</div>
+    <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Emitidas" target="_blank" rel="noopener">Notas emitidas no portal ↗</a>
+  </header>
+  <main>
+    <section class="painel" aria-labelledby="title">
+      <h1 id="title">Imprimir notas emitidas</h1>
+      <p>Consulte pela data de geração e reúna os DANFSe baixados do portal em um PDF.</p>
+      <form id="periodo">
+        <label for="inicio">Data inicial<input id="inicio" type="date" required></label>
+        <label for="fim">Data final<input id="fim" type="date" required></label>
+        <button id="buscar" type="submit">Buscar notas</button>
+      </form>
+      <div id="lista" hidden>
+        <p id="quantidade"></p>
+        <p>Abra cada página da lista e use <strong>Download DANFS-e</strong> no menu da nota. Conclua a validação que o portal solicitar.</p>
+        <ul id="paginas"></ul>
+      </div>
+      <form id="montar">
+        <label for="arquivos">DANFSe baixados do portal<input id="arquivos" type="file" accept="application/pdf,.pdf" multiple required></label>
+        <button id="gerar" type="submit">Gerar prévia do PDF</button>
+      </form>
+      <button id="cancelar" type="button" class="secundario" hidden>Cancelar</button>
+      <progress id="progresso" aria-label="Andamento da preparação" hidden></progress>
+      <p id="estado" role="status" aria-live="polite"></p>
+      <div id="acoes" hidden>
+        <a id="abrir" class="botao" target="_blank" rel="noopener">Abrir PDF para imprimir ↗</a>
+        <a id="baixar" class="botao secundario" download>Baixar PDF</a>
+        <p>Na prévia, use o ícone de impressão. Para uma folha por página, selecione 1 página por folha e impressão em um lado.</p>
+      </div>
+    </section>
+    <iframe id="previa" title="Prévia do lote de notas emitidas" hidden></iframe>
+  </main>
+</body>
+</html>

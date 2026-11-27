@@ -1,4 +1,66 @@
 (() => {
+  if (location.origin !== "https://www.nfse.gov.br" ||
+      !/^\/EmissorNacional\/Notas\/Emitidas\/?$/i.test(location.pathname)) return;
+  chrome.runtime.onConnect.addListener(port => {
+    if (port.name !== "nfse:issued-print") return;
+    const cancellation = new AbortController();
+    port.onDisconnect.addListener(() => cancellation.abort());
+    port.onMessage.addListener(async request => {
+      const reply = value => { if (!cancellation.signal.aborted) port.postMessage(value); };
+      try {
+        const url = new URL(request.url);
+        if (url.origin !== location.origin || !/^\/EmissorNacional\/Notas\/Emitidas$/i.test(url.pathname) ||
+            url.username || url.password) {
+          reply({error:"O endereço solicitado está fora de Notas emitidas."});
+          return;
+        }
+        const response = await fetch(url, {
+          credentials: "same-origin",
+          redirect: "manual",
+          cache: "no-store",
+          signal: AbortSignal.any([cancellation.signal, AbortSignal.timeout(45_000)]),
+        });
+        if (response.type === "opaqueredirect" || [401, 403].includes(response.status)) {
+          reply({error:"O portal recusou o acesso. Confira a sessão na aba Notas emitidas e tente novamente."});
+          return;
+        }
+        if (!response.ok) {
+          reply({error:"O portal respondeu com erro " + response.status + ". Tente novamente."});
+          return;
+        }
+        reply({html:await response.text()});
+      } catch (error) {
+        reply({error:error.name === "TimeoutError" ? "O portal demorou para responder." : "Falha ao consultar o portal. Confira a conexão."});
+      }
+    });
+  });
+  const filter = document.getElementById("datafim")?.closest("form");
+  const filterButton = [...(filter || document).querySelectorAll("button")]
+    .find(button => button.textContent.trim() === "Filtrar");
+  if (!filterButton || document.getElementById("nfse-print-batch")) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "nfse-print-batch";
+  button.className = "btn btn-default";
+  button.style.marginInlineStart = "8px";
+  button.textContent = "Imprimir notas em lote";
+  filterButton.after(button);
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const start = document.getElementById("datainicio")?.value;
+      const end = document.getElementById("datafim")?.value;
+      const result = await chrome.runtime.sendMessage({type:"nfse:open-issued-print", start, end});
+      if (!result?.ok) button.textContent = "Atualize a extensão para imprimir em lote";
+    } catch {
+      button.textContent = "Recarregue a página e tente novamente";
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();
+
+(() => {
   if (!/^\/EmissorNacional\/DPS\//i.test(location.pathname)) return;
   const DIGITS = (value) => (value || "").replace(/\D/g, "");
   const norm = (value) => (value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").replace(/[^a-z0-9]+/g, " ").trim();
