@@ -48,9 +48,9 @@
         <p>Na fila automática, conclua a validação no portal e salve o PDF se o navegador pedir. A próxima nota abre assim que o download termina.</p>
         <div class="botoes-fila">
           <button id="pasta" class="secundario" type="button">Escolher pasta dos downloads</button>
-          <button id="usar-pasta" class="secundario" type="button" hidden>Gerar prévia pela pasta</button>
+          <input id="arquivos-pasta" type="file" webkitdirectory multiple hidden>
         </div>
-        <p id="estado-pasta">Escolha a pasta onde os PDFs serão salvos para gerar a prévia automaticamente ao fim da fila.</p>
+        <p id="estado-pasta"></p>
         <details><summary>Páginas no portal</summary><ul id="paginas"></ul></details>
       </div>
       <form id="montar">

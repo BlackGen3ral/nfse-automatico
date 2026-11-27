@@ -20,7 +20,7 @@ const reabrir = element("reabrir");
 const anterior = element("anterior");
 const automatico = element("automatico");
 const pasta = element("pasta");
-const usarPasta = element("usar-pasta");
+const arquivosPasta = element("arquivos-pasta");
 const estadoPasta = element("estado-pasta");
 const completedDownloads = new Map();
 let controller;
@@ -30,6 +30,7 @@ let selectedLinks = [];
 let downloadTab;
 let currentNote = -1;
 let downloadFolder;
+let canKeepFolder = typeof window.showDirectoryPicker === "function";
 
 const iso = time => new Date(time).toISOString().slice(0, 10);
 const br = value => value.split("-").reverse().join("/");
@@ -195,7 +196,13 @@ function renderQueue() {
   }
   automatico.hidden = completedDownloads.size === selectedLinks.length;
   automatico.textContent = opened ? "Continuar fila automática" : "Iniciar fila automática";
-  usarPasta.hidden = !downloadFolder || completedDownloads.size !== selectedLinks.length;
+  const allDownloaded = selectedLinks.length > 0 && completedDownloads.size === selectedLinks.length;
+  pasta.hidden = !canKeepFolder && !allDownloaded;
+  pasta.textContent = allDownloaded ? "Gerar prévia pela pasta" : "Escolher pasta dos downloads";
+  estadoPasta.textContent = allDownloaded ? "Selecione a pasta onde o navegador salvou os PDFs deste lote." :
+    downloadFolder ? "Pasta escolhida. A prévia será preparada ao final dos downloads." :
+    canKeepFolder ? "Você pode escolher a pasta para abrir a prévia automaticamente ao final." :
+    "Ao final da fila, selecione a pasta dos downloads para abrir a prévia.";
   proximo.textContent = opened ? "Abrir próximo DANFSe" : "Abrir primeiro DANFSe";
   proximo.hidden = opened && currentNote === selectedLinks.length - 1;
   reabrir.hidden = !opened;
@@ -249,8 +256,12 @@ function isCurrentDanfse(item, note, startedAt) {
   if (!Number.isFinite(startTime) || startTime < startedAt) return false;
   const path = "/EmissorNacional/Notas/Download/DANFSe/" + note;
   return [item.url, item.finalUrl].some(value => {
-    const url = URL.parse(value || "");
-    return url?.origin === portal && url.pathname === path;
+    try {
+      const url = new URL(value);
+      return url.origin === portal && url.pathname === path;
+    } catch {
+      return false;
+    }
   });
 }
 
@@ -325,7 +336,7 @@ automatico.addEventListener("click", async () => {
     }
     if (batchTab?.id !== undefined) await chrome.tabs.update(batchTab.id, {active:true});
     if (downloadFolder) {
-      await preparePreview(await filesFromFolder(), signal);
+      await preparePreview(await filesFromFolderHandle(), signal);
     } else {
       setStatus("Todos os DANFSe foram baixados. Escolha a pasta dos downloads ou selecione os PDFs para gerar a prévia.");
     }
@@ -336,14 +347,13 @@ automatico.addEventListener("click", async () => {
   }
 });
 
-async function filesFromFolder() {
+async function filesFromFolder(readFile) {
   const files = [];
   for (let index = 0; index < selectedLinks.length; index++) {
     const record = completedDownloads.get(index);
     try {
-      const handle = await downloadFolder.getFileHandle(record.name);
-      const file = await handle.getFile();
-      if (record.size > 0 && file.size !== record.size) throw new Error("Tamanho diferente");
+      const file = await readFile(record.name);
+      if (!file || (record.size > 0 && file.size !== record.size)) throw new Error("Arquivo diferente");
       files.push(file);
     } catch {
       throw new Error("O PDF da nota " + (index + 1) + " não está na pasta escolhida. Confira a pasta ou selecione os PDFs manualmente.");
@@ -352,28 +362,51 @@ async function filesFromFolder() {
   return files;
 }
 
+function filesFromFolderHandle() {
+  return filesFromFolder(async name => (await downloadFolder.getFileHandle(name)).getFile());
+}
+
 pasta.addEventListener("click", async () => {
   if (controller) return;
+  const allDownloaded = selectedLinks.length > 0 && completedDownloads.size === selectedLinks.length;
+  if (!canKeepFolder) {
+    if (allDownloaded) arquivosPasta.click();
+    return;
+  }
   const signal = begin();
   try {
-    downloadFolder = await window.showDirectoryPicker({mode:"read", startIn:"downloads"});
-    estadoPasta.textContent = "Pasta escolhida. A extensão usa os PDFs baixados pelo lote para montar a prévia.";
+    try {
+      downloadFolder = await window.showDirectoryPicker({mode:"read", startIn:"downloads"});
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      canKeepFolder = false;
+      downloadFolder = undefined;
+      renderQueue();
+      setStatus(allDownloaded ? "Clique em Gerar prévia pela pasta para abrir o seletor do navegador." : "");
+      return;
+    }
     renderQueue();
-    if (completedDownloads.size === selectedLinks.length) await preparePreview(await filesFromFolder(), signal);
+    if (allDownloaded) await preparePreview(await filesFromFolderHandle(), signal);
   } catch (error) {
-    if (error.name !== "AbortError") setStatus(error.message, true);
+    setStatus(signal.aborted ? "Preparação cancelada." : error.message, !signal.aborted);
   } finally {
     finish();
   }
 });
 
-usarPasta.addEventListener("click", async () => {
-  if (controller || !downloadFolder || completedDownloads.size !== selectedLinks.length) return;
+arquivosPasta.addEventListener("change", async () => {
+  const picked = Array.from(arquivosPasta.files);
+  arquivosPasta.value = "";
+  if (controller || !picked.length || !selectedLinks.length || completedDownloads.size !== selectedLinks.length) return;
+  const rootFiles = new Map();
+  for (const file of picked) {
+    if (file.webkitRelativePath.split("/").length === 2) rootFiles.set(file.name, file);
+  }
   const signal = begin();
   try {
-    await preparePreview(await filesFromFolder(), signal);
+    await preparePreview(await filesFromFolder(name => rootFiles.get(name)), signal);
   } catch (error) {
-    setStatus(error.message, !signal.aborted);
+    setStatus(signal.aborted ? "Preparação cancelada." : error.message, !signal.aborted);
   } finally {
     finish();
   }
@@ -397,7 +430,8 @@ async function assemble(files, signal) {
     if (new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") {
       throw new Error("O arquivo " + file.name + " não é um PDF válido.");
     }
-    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const hash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
     if (hashes.has(hash)) throw new Error("Você selecionou cópias do mesmo PDF. Confira " + file.name + ".");
     hashes.add(hash);
     try {
@@ -417,7 +451,7 @@ async function assemble(files, signal) {
 
 function begin() {
   controller = new AbortController();
-  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior, automatico, pasta, usarPasta]) {
+  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior, automatico, pasta]) {
     control.disabled = true;
   }
   cancelar.hidden = progresso.hidden = false;
@@ -427,7 +461,7 @@ function begin() {
 
 function finish() {
   controller = undefined;
-  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior, automatico, pasta, usarPasta]) {
+  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior, automatico, pasta]) {
     control.disabled = false;
   }
   cancelar.hidden = progresso.hidden = true;
