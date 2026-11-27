@@ -13,6 +13,7 @@ const arquivos = element("arquivos");
 const cancelar = element("cancelar");
 const progresso = element("progresso");
 const estado = element("estado");
+const recarregar = element("recarregar");
 const acoes = element("acoes");
 const previa = element("previa");
 const proximo = element("proximo");
@@ -314,12 +315,47 @@ function waitForOfficialPdf(index, signal) {
 }
 
 const batchTab = await chrome.tabs.getCurrent();
+const downloadsPermission = {permissions:["downloads"]};
+
+function showReloadRecovery() {
+  setStatus("O navegador ainda carregou uma versão sem a permissão de downloads. Recarregue a extensão e reabra Imprimir notas emitidas pelo portal.", true);
+  recarregar.hidden = false;
+}
+
+recarregar.addEventListener("click", () => {
+  try {
+    chrome.runtime.reload();
+  } catch {
+    setStatus("Recarregue o NFS-e Automático na lista de extensões do navegador e reabra Imprimir notas emitidas pelo portal.", true);
+  }
+});
+
 automatico.addEventListener("click", async () => {
   if (controller || !selectedLinks.length) return;
+  try {
+    const manifest = chrome.runtime.getManifest();
+    if (!manifest.optional_permissions?.includes("downloads") && !manifest.permissions?.includes("downloads")) {
+      showReloadRecovery();
+      return;
+    }
+  } catch {
+    showReloadRecovery();
+    return;
+  }
   const signal = begin();
   cancelar.textContent = "Pausar fila";
   try {
-    const enabled = await chrome.permissions.request({permissions:["downloads"]});
+    let enabled;
+    try {
+      enabled = await chrome.permissions.request(downloadsPermission);
+    } catch (error) {
+      if (error.message?.includes("Only permissions specified in the manifest")) {
+        showReloadRecovery();
+      } else {
+        setStatus("O navegador não autorizou o acompanhamento dos downloads. Tente iniciar a fila novamente ou use os botões manuais.", true);
+      }
+      return;
+    }
     if (!enabled) {
       setStatus("Para avançar sozinho, o lote precisa acompanhar os downloads. Você pode seguir pelos botões manuais.", true);
       return;
@@ -473,6 +509,7 @@ function resetList() {
   selectedLinks = [];
   completedDownloads.clear();
   currentNote = -1;
+  recarregar.hidden = true;
   element("lista").hidden = true;
   element("paginas").replaceChildren();
 }
