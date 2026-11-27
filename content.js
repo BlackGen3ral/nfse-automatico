@@ -1,9 +1,25 @@
 (() => {
-  const issued = /^\/EmissorNacional\/Notas\/Emitidas\/?$/i.test(location.pathname);
-  const view = /^\/EmissorNacional\/Notas\/Visualizar\/Index\/[a-z0-9]+$/i.test(location.pathname);
-  const printable = "/EmissorNacional/Notas/Visualizar/Impressao";
-  const printLink = () => document.querySelector('a[href*="/Notas/Visualizar/Impressao?"]');
-  if (location.origin !== "https://www.nfse.gov.br" || (!issued && !view)) return;
+  if (location.origin !== "https://www.nfse.gov.br") return;
+  if (/^\/EmissorNacional\/Notas\/Visualizar\/Index\/[a-z0-9]+$/i.test(location.pathname)) {
+    chrome.runtime.onMessage.addListener((message, sender, respond) => {
+      if (message.type !== "nfse:open-official-download" || sender.id !== chrome.runtime.id ||
+          sender.url?.split("?")[0] !== chrome.runtime.getURL("impressao.html") ||
+          message.path !== location.pathname) return;
+      const download = document.getElementById("btnDownloadDANFSE");
+      const path = new URL(download?.href || location.href).pathname;
+      const note = location.pathname.split("/").at(-1);
+      if (!(download instanceof HTMLAnchorElement) || download.origin !== location.origin ||
+          path !== "/EmissorNacional/Notas/Download/DANFSe/" + note ||
+          download.getAttribute("aria-disabled") === "true") {
+        respond({ok:false});
+        return;
+      }
+      download.click();
+      respond({ok:true});
+    });
+    return;
+  }
+  if (!/^\/EmissorNacional\/Notas\/Emitidas\/?$/i.test(location.pathname)) return;
   chrome.runtime.onConnect.addListener(port => {
     if (port.name !== "nfse:issued-print") return;
     const cancellation = new AbortController();
@@ -11,13 +27,10 @@
     port.onMessage.addListener(async request => {
       const reply = value => { if (!cancellation.signal.aborted) port.postMessage(value); };
       try {
-        const target = request.current && view ? printLink()?.href : request.url;
-        const url = new URL(target);
-        const isPrint = url.pathname === printable && !!url.searchParams.get("chave");
-        const isListOrView = issued && (/^\/EmissorNacional\/Notas\/Emitidas$/i.test(url.pathname) ||
-          /^\/EmissorNacional\/Notas\/Visualizar\/Index\/[a-z0-9]+$/i.test(url.pathname));
-        if (url.origin !== location.origin || (!isPrint && !isListOrView) || url.username || url.password) {
-          reply({error:"Endereço de visualização inválido."});
+        const url = new URL(request.url);
+        if (url.origin !== location.origin || !/^\/EmissorNacional\/Notas\/Emitidas$/i.test(url.pathname) ||
+            url.username || url.password) {
+          reply({error:"Endereço da lista de notas inválido."});
           return;
         }
         const response = await fetch(url, {
@@ -35,29 +48,23 @@
           return;
         }
         const html = await response.text();
-        if (!cancellation.signal.aborted) reply({html,key:request.current ? location.pathname.split("/").at(-1) : null});
+        reply({html});
       } catch (error) {
         reply({error:error.name === "TimeoutError" ? "O portal demorou para responder." : "Falha ao consultar o portal. Confira a conexão."});
       }
     });
   });
   const filter = document.getElementById("datafim")?.closest("form");
-  const filterButton = view ? printLink() : [...(filter || document).querySelectorAll("button")]
+  const filterButton = [...(filter || document).querySelectorAll("button")]
     .find(button => button.textContent.trim() === "Filtrar");
   if (!filterButton || document.getElementById("nfse-print-batch")) return;
   const button = document.createElement("button");
   button.type = "button";
   button.id = "nfse-print-batch";
   button.className = "btn btn-default";
-  button.textContent = view ? "Imprimir em 1 folha" : "Imprimir notas em lote";
-  if (view && filterButton.closest("li")) {
-    const item = document.createElement("li");
-    item.append(button);
-    filterButton.closest("li").after(item);
-  } else {
-    button.style.marginInlineStart = "8px";
-    filterButton.after(button);
-  }
+  button.textContent = "Imprimir notas em lote";
+  button.style.marginInlineStart = "8px";
+  filterButton.after(button);
   button.addEventListener("click", async () => {
     button.disabled = true;
     try {

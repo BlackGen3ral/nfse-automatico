@@ -16,15 +16,35 @@
   <main>
     <section class="painel" aria-labelledby="title">
       <h1 id="title">Imprimir notas emitidas</h1>
-      <p id="instrucao">Consulte pela data de geração e visualize os resumos em uma folha por nota.</p>
+      <p>Busque as notas pela data de geração e reúna os DANFSe oficiais em um PDF para imprimir.</p>
       <form id="periodo">
-        <label for="inicio">Data inicial<input id="inicio" type="date" required></label>
-        <label for="fim">Data final<input id="fim" type="date" required></label>
+        <div class="campo-data">
+          <label for="inicio">Data inicial</label>
+          <div class="entrada-data">
+            <input id="inicio" type="text" inputmode="numeric" maxlength="10" placeholder="DD/MM/AAAA" autocomplete="off" required>
+            <input id="calendario-inicio" class="seletor-data" type="date" tabindex="-1" aria-hidden="true">
+            <button id="abrir-inicio" class="secundario" type="button" aria-label="Calendário da data inicial" title="Calendário da data inicial">▦</button>
+          </div>
+        </div>
+        <div class="campo-data">
+          <label for="fim">Data final</label>
+          <div class="entrada-data">
+            <input id="fim" type="text" inputmode="numeric" maxlength="10" placeholder="DD/MM/AAAA" autocomplete="off" required>
+            <input id="calendario-fim" class="seletor-data" type="date" tabindex="-1" aria-hidden="true">
+            <button id="abrir-fim" class="secundario" type="button" aria-label="Calendário da data final" title="Calendário da data final">▦</button>
+          </div>
+        </div>
         <button id="buscar" type="submit">Buscar notas</button>
       </form>
       <div id="lista" hidden>
         <p id="quantidade"></p>
-        <button id="compactar" type="button">Gerar prévia em 1 folha por nota</button>
+        <p id="fila" aria-live="polite"></p>
+        <div class="botoes-fila">
+          <button id="proximo" type="button">Abrir primeiro DANFSe</button>
+          <button id="reabrir" class="secundario" type="button" hidden>Reabrir esta nota</button>
+          <button id="anterior" class="secundario" type="button" hidden>Nota anterior</button>
+        </div>
+        <p>Conclua a validação no portal quando for solicitada. Depois de salvar o PDF, volte a esta aba para seguir para a próxima nota.</p>
         <details><summary>Páginas no portal</summary><ul id="paginas"></ul></details>
       </div>
       <form id="montar">
@@ -34,7 +54,6 @@
       <button id="cancelar" type="button" class="secundario" hidden>Cancelar</button>
       <progress id="progresso" aria-label="Andamento da preparação" hidden></progress>
       <p id="estado" role="status" aria-live="polite"></p>
-      <button id="imprimir-resumos" type="button" hidden>Imprimir / salvar em PDF</button>
       <div id="acoes" hidden>
         <a id="abrir" class="botao" target="_blank" rel="noopener">Abrir PDF para imprimir ↗</a>
         <a id="baixar" class="botao secundario" download>Baixar PDF</a>
@@ -42,7 +61,6 @@
       </div>
     </section>
     <iframe id="previa" title="Prévia do lote de notas emitidas" hidden></iframe>
-    <section id="folhas" aria-label="Prévia das folhas" hidden></section>
   </main>
 </body>
 </html>

@@ -22,6 +22,11 @@ form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 label { display: grid; gap: 4px; font-weight: 650; }
 input, button, .botao { min-height: 44px; border: 1px solid #95b8a5; border-radius: 8px; padding: 8px 14px; font: inherit; }
 input { background: #f7fbf8; color: inherit; }
+.campo-data { display: grid; gap: 4px; }
+.entrada-data { position: relative; display: flex; align-items: stretch; }
+.entrada-data input[type="text"] { width: 9.5rem; border-radius: 8px 0 0 8px; }
+.entrada-data button { border-radius: 0 8px 8px 0; margin-left: -1px; }
+.seletor-data { position: absolute; inset: 0; width: 100%; opacity: 0; pointer-events: none; }
 button, .botao { display: inline-flex; align-items: center; color: white; background: #09634a; border-color: #09634a; font-weight: 700; text-decoration: none; cursor: pointer; }
 .secundario { color: #075942; background: #eaf5ed; border-color: #95b8a5; }
 button:disabled { opacity: .55; cursor: default; }
@@ -32,33 +37,5 @@ progress { width: min(100%, 480px); display: block; margin-top: 16px; accent-col
 #acoes { margin-top: 12px; }
 #acoes p { margin-bottom: 0; }
 iframe { width: 100%; height: max(600px, 74vh); display: block; border: 1px solid #cddfd4; border-radius: 12px; margin: 16px 0 24px; background: #fff; }
-#imprimir-resumos { margin-top: 12px; }
+.botoes-fila { display: flex; flex-wrap: wrap; gap: 8px; }
 #lista details { margin-top: 12px; }
-#folhas { overflow-x: auto; }
-.folha {
-  box-sizing: border-box;
-  width: 210mm;
-  height: 296mm;
-  padding: 10mm;
-  margin: 16px auto;
-  background: white;
-  color: #182024;
-  outline: 1px solid #cddfd4;
-}
-.folha-conteudo { width: 190mm; font: 8.25pt/1.22 system-ui, sans-serif; }
-.folha h2 { margin: 0; font-size: 17pt; }
-.folha p { margin: 1mm 0 3mm; font-size: 8.25pt; color: #445058; }
-.folha h3 { margin: 2.2mm 0 1mm; padding-bottom: .5mm; border-bottom: .25mm solid #a1adb0; font-size: 9.25pt; }
-.folha dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25mm 3mm; margin: 0; }
-.folha dt { font-weight: 680; }
-.folha dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.folha .linha-larga { grid-column: 1 / -1; }
-@page { size: A4 portrait; margin: 0; }
-@media print {
-  body.compact-print { background: white; }
-  body.compact-print > header, body.compact-print main > :not(#folhas) { display: none !important; }
-  body.compact-print main { width: auto; margin: 0; }
-  #folhas { overflow: visible; }
-  .folha { width: auto; height: auto; margin: 0; outline: none; padding: 7mm 9mm; break-inside: avoid; break-after: page; }
-  .folha:last-child { break-after: auto; }
-}
