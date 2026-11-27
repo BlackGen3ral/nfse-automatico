@@ -1,21 +1,84 @@
 (() => {
   if (location.origin !== "https://www.nfse.gov.br") return;
   if (/^\/EmissorNacional\/Notas\/Visualizar\/Index\/[a-z0-9]+$/i.test(location.pathname)) {
+    const note = location.pathname.split("/").at(-1);
+    const authorizedPath = ("/EmissorNacional/DPS/ModalCaptcha/DANFSe/" + note).toLowerCase();
+    const bridge = "nfse:danfse-preview";
+    const limit = 24 * 1024 * 1024;
+    const sameWindow = event => event.source === window && event.origin === location.origin &&
+      event.data?.type === bridge;
+    const post = (id, state, url) => window.postMessage({type:bridge, id, state, url}, location.origin);
+    function authorizedUrl(value) {
+      const url = typeof value === "string" && URL.parse(value, location.href);
+      return url && url.origin === location.origin && !url.username && !url.password &&
+        url.pathname.toLowerCase() === authorizedPath && !url.search && !url.hash ? url.href : null;
+    }
+
+    const fromPrintPage = sender => sender?.id === chrome.runtime.id &&
+      sender.url?.split("?")[0] === chrome.runtime.getURL("impressao.html");
+    function downloadLink() {
+      const link = document.getElementById("btnDownloadDANFSE");
+      if (link instanceof HTMLAnchorElement && link.origin === location.origin &&
+          link.pathname === "/EmissorNacional/Notas/Download/DANFSe/" + note &&
+          link.getAttribute("aria-disabled") !== "true") return link;
+    }
+
+    chrome.runtime.onConnect.addListener(port => {
+      if (port.name !== bridge || !fromPrintPage(port.sender)) return;
+      const id = crypto.randomUUID();
+      const controller = new AbortController();
+      const {signal} = controller;
+      const notify = message => {
+        if (!signal.aborted) port.postMessage(message);
+      };
+      const unavailable = "Não consegui preparar o PDF direto na prévia. Recarregue a extensão ou use a opção de download do portal.";
+      const timeout = setTimeout(() => notify({error:unavailable}), 4000);
+      port.onDisconnect.addListener(() => {
+        controller.abort();
+        clearTimeout(timeout);
+        post(id, "disarm");
+      });
+      window.addEventListener("message", async event => {
+        if (!sameWindow(event) || event.data.id !== id) return;
+        if (event.data.state === "ready") {
+          clearTimeout(timeout);
+          const link = downloadLink();
+          if (!link) {
+            notify({error:unavailable});
+            return;
+          }
+          notify({state:"validation"});
+          link.click();
+          return;
+        }
+        const url = event.data.state === "authorized" && authorizedUrl(event.data.url);
+        if (!url) return;
+        notify({state:"receiving"});
+        try {
+          const response = await fetch(url, {
+            credentials:"same-origin", redirect:"error", cache:"no-store",
+            signal:AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+          });
+          if (!response.ok || Number(response.headers.get("content-length")) > limit) throw new Error();
+          const file = await response.blob();
+          if (file.size > limit || await file.slice(0, 5).text() !== "%PDF-") throw new Error();
+          const reader = new FileReader();
+          reader.onload = () => notify({pdf:reader.result.split(",")[1]});
+          reader.onerror = () => notify({error:unavailable});
+          reader.readAsDataURL(file);
+        } catch {
+          notify({error:"O portal validou o CAPTCHA, mas não entregou o PDF para a prévia. Tente de novo ou use o download do portal."});
+        }
+      }, {signal});
+      post(id, "arm");
+    });
+
     chrome.runtime.onMessage.addListener((message, sender, respond) => {
-      if (message.type !== "nfse:open-official-download" || sender.id !== chrome.runtime.id ||
-          sender.url?.split("?")[0] !== chrome.runtime.getURL("impressao.html") ||
+      if (!["nfse:open-official-download", "nfse:preview-ready"].includes(message.type) || !fromPrintPage(sender) ||
           message.path !== location.pathname) return;
-      const download = document.getElementById("btnDownloadDANFSE");
-      const path = new URL(download?.href || location.href).pathname;
-      const note = location.pathname.split("/").at(-1);
-      if (!(download instanceof HTMLAnchorElement) || download.origin !== location.origin ||
-          path !== "/EmissorNacional/Notas/Download/DANFSe/" + note ||
-          download.getAttribute("aria-disabled") === "true") {
-        respond({ok:false});
-        return;
-      }
-      download.click();
-      respond({ok:true});
+      const download = downloadLink();
+      if (download && message.type === "nfse:open-official-download") download.click();
+      respond({ok:!!download});
     });
     return;
   }

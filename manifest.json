@@ -2,11 +2,12 @@
   "manifest_version": 3,
   "name": "NFS-e Automático",
   "description": "Preenche Pessoas e Serviço no Emissor Nacional da NFS-e.",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "permissions": [
     "storage",
     "sidePanel",
     "clipboardRead",
+    "scripting",
     "alarms"
   ],
   "optional_permissions": ["downloads"],

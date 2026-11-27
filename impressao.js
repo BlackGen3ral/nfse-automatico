@@ -20,10 +20,12 @@ const proximo = element("proximo");
 const reabrir = element("reabrir");
 const anterior = element("anterior");
 const automatico = element("automatico");
+const direto = element("direto");
 const pasta = element("pasta");
 const arquivosPasta = element("arquivos-pasta");
 const estadoPasta = element("estado-pasta");
 const completedDownloads = new Map();
+const previewFiles = new Map();
 let controller;
 let previewUrl;
 let selectedTotal;
@@ -191,12 +193,17 @@ async function collectLinks(start, end, signal) {
 function renderQueue() {
   const opened = currentNote >= 0;
   element("fila").textContent = opened ? "Nota " + (currentNote + 1) + " de " + selectedLinks.length :
-    "Abra o primeiro download para iniciar o lote.";
+    "Inicie a prévia para abrir a primeira nota.";
+  if (previewFiles.size) {
+    element("fila").textContent += " · " + previewFiles.size + " de " + selectedLinks.length + " PDFs na prévia";
+  }
   if (completedDownloads.size) {
     element("fila").textContent += " · " + completedDownloads.size + " de " + selectedLinks.length + " PDFs baixados";
   }
   automatico.hidden = completedDownloads.size === selectedLinks.length;
-  automatico.textContent = opened ? "Continuar fila automática" : "Iniciar fila automática";
+  automatico.textContent = completedDownloads.size ? "Continuar downloads" : "Baixar PDFs em fila";
+  direto.textContent = previewFiles.size === selectedLinks.length ? "Abrir prévia do lote" :
+    previewFiles.size ? "Continuar prévia em lote" : "Iniciar prévia em lote";
   const allDownloaded = selectedLinks.length > 0 && completedDownloads.size === selectedLinks.length;
   pasta.hidden = !canKeepFolder && !allDownloaded;
   pasta.textContent = allDownloaded ? "Gerar prévia pela pasta" : "Escolher pasta dos downloads";
@@ -210,7 +217,7 @@ function renderQueue() {
   anterior.hidden = currentNote < 1;
 }
 
-async function openPortalDownload(index, signal) {
+async function openPortalNote(index, signal, type) {
   const url = new URL(selectedLinks[index]);
   setStatus("Abrindo nota " + (index + 1) + " de " + selectedLinks.length + "…");
   const previous = downloadTab === undefined ? null : await chrome.tabs.get(downloadTab).catch(() => null);
@@ -225,17 +232,21 @@ async function openPortalDownload(index, signal) {
     const opened = await chrome.tabs.get(tab.id);
     if (opened.status === "complete" && opened.url === url.href) {
       const response = await chrome.tabs.sendMessage(tab.id, {
-        type:"nfse:open-official-download", path:url.pathname,
+        type, path:url.pathname,
       }, {frameId:0}).catch(() => null);
       if (response) {
         currentNote = index;
         renderQueue();
-        return response.ok;
+        return {tabId:tab.id, available:response.ok};
       }
     }
     await new Promise(resolve => setTimeout(resolve, 180));
   }
   throw new Error("Confira se a nota abriu no portal e se a sessão continua ativa. Você pode repetir este passo.");
+}
+
+async function openPortalDownload(index, signal) {
+  return (await openPortalNote(index, signal, "nfse:open-official-download")).available;
 }
 
 async function openOfficialDownload(index) {
@@ -255,11 +266,11 @@ async function openOfficialDownload(index) {
 function isCurrentDanfse(item, note, startedAt) {
   const startTime = Date.parse(item?.startTime);
   if (!Number.isFinite(startTime) || startTime < startedAt) return false;
-  const path = "/EmissorNacional/Notas/Download/DANFSe/" + note;
+  const paths = ["/emissornacional/notas/download/danfse/", "/emissornacional/dps/modalcaptcha/danfse/"];
   return [item.url, item.finalUrl].some(value => {
     try {
       const url = new URL(value);
-      return url.origin === portal && url.pathname === path;
+      return url.origin === portal && paths.some(path => url.pathname.toLowerCase() === path + note.toLowerCase());
     } catch {
       return false;
     }
@@ -317,8 +328,133 @@ function waitForOfficialPdf(index, signal) {
 const batchTab = await chrome.tabs.getCurrent();
 const downloadsPermission = {permissions:["downloads"]};
 
-function showReloadRecovery() {
-  setStatus("O navegador ainda carregou uma versão sem a permissão de downloads. Recarregue a extensão e reabra Imprimir notas emitidas pelo portal.", true);
+function installPreviewHandler(expectedPage) {
+  if (location.href !== expectedPage) return false;
+  const $ = window.jQuery;
+  if (typeof $?.ajaxPrefilter !== "function") return false;
+  const marker = Symbol.for("nfse:danfse-preview");
+  if (window[marker]) return true;
+  const type = "nfse:danfse-preview";
+  const note = location.pathname.split("/").at(-1);
+  const path = ("/EmissorNacional/DPS/ModalCaptcha/DANFSe/" + note).toLowerCase();
+  const post = (id, state, url) => window.postMessage({type, id, state, url}, location.origin);
+  let armed;
+  window.addEventListener("message", event => {
+    if (event.source !== window || event.origin !== location.origin || event.data?.type !== type) return;
+    const {id, state} = event.data;
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) return;
+    if (state === "arm") {
+      armed = id;
+      post(id, "ready");
+    } else if (state === "disarm" && armed === id) {
+      armed = undefined;
+      $("#modalCaptcha").modal("hide");
+    }
+  });
+  $.ajaxPrefilter(options => {
+    if (!armed || !/^post$/i.test(options.type)) return;
+    const form = document.querySelector("#modalCaptcha #formModalCaptcha");
+    const action = form && URL.parse(form.action, location.href);
+    const request = URL.parse(options.url, location.href);
+    if (!action || action.origin !== location.origin || request?.href !== action.href ||
+        !action.pathname.toLowerCase().startsWith("/emissornacional/dps/modalcaptcha/")) return;
+    const id = armed;
+    const originalSuccess = options.success;
+    // The original form validates the CAPTCHA. Change only how the authorized PDF is opened.
+    options.success = function (response, ...args) {
+      const value = response?.RedirectUrl;
+      const url = response?.Sucesso === true && typeof value === "string" && URL.parse(value, location.href);
+      if (!url || url.origin !== location.origin || url.pathname.toLowerCase() !== path ||
+          url.search || url.hash || url.username || url.password) {
+        return originalSuccess?.call(this, response, ...args);
+      }
+      if (armed !== id) return;
+      armed = undefined;
+      $("#modalCaptcha").modal("hide");
+      post(id, "authorized", url.href);
+    };
+  });
+  window[marker] = true;
+  return true;
+}
+
+async function receivePreview(index, signal) {
+  const {tabId, available} = await openPortalNote(index, signal, "nfse:preview-ready");
+  signal.throwIfAborted();
+  if (!available) throw new Error("O botão PDF desta nota não está disponível no portal.");
+  const [handler] = await chrome.scripting.executeScript({
+    target:{tabId, frameIds:[0]}, world:"MAIN", func:installPreviewHandler, args:[selectedLinks[index]],
+  });
+  signal.throwIfAborted();
+  if (!handler?.result) throw new Error("O portal não abriu o modo de prévia nesta nota. Tente novamente ou use as opções de download.");
+  const port = chrome.tabs.connect(tabId, {name:"nfse:danfse-preview", frameId:0});
+  return new Promise((resolve, reject) => {
+    const closed = () => {
+      void chrome.runtime.lastError;
+      finishRead(new Error("A aba da nota fechou ou mudou. Continue a prévia para tentar novamente."));
+    };
+    const abort = () => finishRead(signal.reason);
+    const timer = setTimeout(() => finishRead(new Error("A validação da nota demorou. Continue a prévia para tentar novamente.")), 8 * 60_000);
+    function finishRead(error, file) {
+      signal.removeEventListener("abort", abort);
+      clearTimeout(timer);
+      port.onDisconnect.removeListener(closed);
+      port.disconnect();
+      if (error) reject(error);
+      else resolve(file);
+    }
+    port.onDisconnect.addListener(closed);
+    signal.addEventListener("abort", abort, {once:true});
+    port.onMessage.addListener(message => {
+      if (message.error) finishRead(new Error(message.error));
+      else if (message.state === "validation") {
+        setStatus("Nota " + (index + 1) + " de " + selectedLinks.length + ". Resolva o CAPTCHA e clique em Confirmar no portal.");
+      } else if (message.state === "receiving") {
+        setStatus("Recebendo o DANFSe oficial da nota " + (index + 1) + "…");
+      } else if (typeof message.pdf === "string") {
+        try {
+          const bytes = Uint8Array.fromBase64(message.pdf);
+          if (new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") throw new Error();
+          finishRead(null, new File([bytes], "DANFSe-" + (index + 1) + ".pdf", {type:"application/pdf"}));
+        } catch {
+          finishRead(new Error("O portal não retornou um PDF válido para esta nota."));
+        }
+      }
+    });
+  });
+}
+
+direto.addEventListener("click", async () => {
+  if (controller || !selectedLinks.length) return;
+  if (!chrome.scripting?.executeScript) {
+    showReloadRecovery("Recarregue a extensão para habilitar a prévia em lote.");
+    return;
+  }
+  const signal = begin();
+  cancelar.textContent = "Pausar fila";
+  try {
+    progresso.max = selectedLinks.length;
+    progresso.value = previewFiles.size;
+    for (let index = 0; index < selectedLinks.length; index++) {
+      if (previewFiles.has(index)) continue;
+      previewFiles.set(index, await receivePreview(index, signal));
+      progresso.value = previewFiles.size;
+      renderQueue();
+    }
+    if (batchTab?.id !== undefined) await chrome.tabs.update(batchTab.id, {active:true});
+    await preparePreview([...previewFiles.values()], signal);
+  } catch (error) {
+    if (batchTab?.id !== undefined && !signal.aborted) {
+      await chrome.tabs.update(batchTab.id, {active:true}).catch(() => {});
+    }
+    setStatus(signal.aborted ? "Fila pausada. Os PDFs já recebidos seguem na prévia." : error.message, !signal.aborted);
+  } finally {
+    finish();
+  }
+});
+
+function showReloadRecovery(message = "O navegador ainda carregou uma versão sem a permissão de downloads. Recarregue a extensão e reabra Imprimir notas emitidas pelo portal.") {
+  setStatus(message, true);
   recarregar.hidden = false;
 }
 
@@ -487,7 +623,7 @@ async function assemble(files, signal) {
 
 function begin() {
   controller = new AbortController();
-  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior, automatico, pasta]) {
+  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior, direto, automatico, pasta]) {
     control.disabled = true;
   }
   cancelar.hidden = progresso.hidden = false;
@@ -497,7 +633,7 @@ function begin() {
 
 function finish() {
   controller = undefined;
-  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior, automatico, pasta]) {
+  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior, direto, automatico, pasta]) {
     control.disabled = false;
   }
   cancelar.hidden = progresso.hidden = true;
@@ -508,6 +644,7 @@ function resetList() {
   selectedTotal = undefined;
   selectedLinks = [];
   completedDownloads.clear();
+  previewFiles.clear();
   currentNote = -1;
   recarregar.hidden = true;
   element("lista").hidden = true;

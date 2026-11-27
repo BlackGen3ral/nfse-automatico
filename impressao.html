@@ -40,17 +40,21 @@
         <p id="quantidade"></p>
         <p id="fila" aria-live="polite"></p>
         <div class="botoes-fila">
-          <button id="automatico" type="button">Iniciar fila automática</button>
-          <button id="proximo" class="secundario" type="button">Abrir primeiro DANFSe</button>
-          <button id="reabrir" class="secundario" type="button" hidden>Reabrir esta nota</button>
-          <button id="anterior" class="secundario" type="button" hidden>Nota anterior</button>
+          <button id="direto" type="button">Iniciar prévia em lote</button>
         </div>
-        <p>Na fila automática, conclua a validação no portal e salve o PDF se o navegador pedir. A próxima nota abre assim que o download termina.</p>
-        <div class="botoes-fila">
-          <button id="pasta" class="secundario" type="button">Escolher pasta dos downloads</button>
-          <input id="arquivos-pasta" type="file" webkitdirectory multiple hidden>
-        </div>
-        <p id="estado-pasta"></p>
+        <p>Resolva cada CAPTCHA e clique em Confirmar no portal. A extensão reúne os DANFSe oficiais em uma prévia e abre a próxima nota.</p>
+        <details>
+          <summary>Opções de download</summary>
+          <div class="botoes-fila">
+            <button id="automatico" class="secundario" type="button">Baixar PDFs em fila</button>
+            <button id="proximo" class="secundario" type="button">Abrir primeiro DANFSe</button>
+            <button id="reabrir" class="secundario" type="button" hidden>Reabrir esta nota</button>
+            <button id="anterior" class="secundario" type="button" hidden>Nota anterior</button>
+            <button id="pasta" class="secundario" type="button">Escolher pasta dos downloads</button>
+            <input id="arquivos-pasta" type="file" webkitdirectory multiple hidden>
+          </div>
+          <p id="estado-pasta"></p>
+        </details>
         <details><summary>Páginas no portal</summary><ul id="paginas"></ul></details>
       </div>
       <form id="montar">
