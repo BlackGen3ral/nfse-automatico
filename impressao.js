@@ -18,12 +18,18 @@ const previa = element("previa");
 const proximo = element("proximo");
 const reabrir = element("reabrir");
 const anterior = element("anterior");
+const automatico = element("automatico");
+const pasta = element("pasta");
+const usarPasta = element("usar-pasta");
+const estadoPasta = element("estado-pasta");
+const completedDownloads = new Map();
 let controller;
 let previewUrl;
 let selectedTotal;
 let selectedLinks = [];
 let downloadTab;
 let currentNote = -1;
+let downloadFolder;
 
 const iso = time => new Date(time).toISOString().slice(0, 10);
 const br = value => value.split("-").reverse().join("/");
@@ -184,48 +190,194 @@ function renderQueue() {
   const opened = currentNote >= 0;
   element("fila").textContent = opened ? "Nota " + (currentNote + 1) + " de " + selectedLinks.length :
     "Abra o primeiro download para iniciar o lote.";
+  if (completedDownloads.size) {
+    element("fila").textContent += " · " + completedDownloads.size + " de " + selectedLinks.length + " PDFs baixados";
+  }
+  automatico.hidden = completedDownloads.size === selectedLinks.length;
+  automatico.textContent = opened ? "Continuar fila automática" : "Iniciar fila automática";
+  usarPasta.hidden = !downloadFolder || completedDownloads.size !== selectedLinks.length;
   proximo.textContent = opened ? "Abrir próximo DANFSe" : "Abrir primeiro DANFSe";
   proximo.hidden = opened && currentNote === selectedLinks.length - 1;
   reabrir.hidden = !opened;
   anterior.hidden = currentNote < 1;
 }
 
+async function openPortalDownload(index, signal) {
+  const url = new URL(selectedLinks[index]);
+  setStatus("Abrindo nota " + (index + 1) + " de " + selectedLinks.length + "…");
+  const previous = downloadTab === undefined ? null : await chrome.tabs.get(downloadTab).catch(() => null);
+  signal.throwIfAborted();
+  const inPortal = previous?.url?.startsWith(portal + "/EmissorNacional/Notas/");
+  const tab = inPortal ? await chrome.tabs.update(previous.id, {url:url.href, active:true}) :
+    await chrome.tabs.create({url:url.href, active:true, windowId:batchTab?.windowId});
+  downloadTab = tab.id;
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    signal.throwIfAborted();
+    const opened = await chrome.tabs.get(tab.id);
+    if (opened.status === "complete" && opened.url === url.href) {
+      const response = await chrome.tabs.sendMessage(tab.id, {
+        type:"nfse:open-official-download", path:url.pathname,
+      }, {frameId:0}).catch(() => null);
+      if (response) {
+        currentNote = index;
+        renderQueue();
+        return response.ok;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 180));
+  }
+  throw new Error("Confira se a nota abriu no portal e se a sessão continua ativa. Você pode repetir este passo.");
+}
+
 async function openOfficialDownload(index) {
   if (controller || !selectedLinks[index]) return;
-  const url = new URL(selectedLinks[index]);
   const signal = begin();
-  setStatus("Abrindo nota " + (index + 1) + " de " + selectedLinks.length + "…");
   try {
-    const previous = downloadTab === undefined ? null : await chrome.tabs.get(downloadTab).catch(() => null);
-    const inPortal = previous?.url?.startsWith(portal + "/EmissorNacional/Notas/");
-    const tab = inPortal ? await chrome.tabs.update(previous.id, {url:url.href, active:true}) :
-      await chrome.tabs.create({url:url.href, active:true});
-    downloadTab = tab.id;
-    const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline) {
-      signal.throwIfAborted();
-      const opened = await chrome.tabs.get(tab.id);
-      if (opened.status === "complete" && opened.url === url.href) {
-        const response = await chrome.tabs.sendMessage(tab.id, {
-          type:"nfse:open-official-download", path:url.pathname,
-        }, {frameId:0}).catch(() => null);
-        if (response) {
-          currentNote = index;
-          renderQueue();
-          setStatus(response.ok ? "Download solicitado no portal. Volte após salvar o PDF." :
-            "Abra o botão PDF na nota para iniciar o download e depois volte ao lote.");
-          return;
-        }
-      }
-      await new Promise(resolve => setTimeout(resolve, 180));
-    }
-    throw new Error("Confira se a nota abriu no portal e se a sessão continua ativa. Você pode repetir este passo.");
+    const requested = await openPortalDownload(index, signal);
+    setStatus(requested ? "Download solicitado no portal. Volte após salvar o PDF." :
+      "Abra o botão PDF na nota para iniciar o download e depois volte ao lote.");
   } catch (error) {
     setStatus(signal.aborted ? "Abertura cancelada." : error.message, !signal.aborted);
   } finally {
     finish();
   }
 }
+
+function isCurrentDanfse(item, note, startedAt) {
+  const startTime = Date.parse(item?.startTime);
+  if (!Number.isFinite(startTime) || startTime < startedAt) return false;
+  const path = "/EmissorNacional/Notas/Download/DANFSe/" + note;
+  return [item.url, item.finalUrl].some(value => {
+    const url = URL.parse(value || "");
+    return url?.origin === portal && url.pathname === path;
+  });
+}
+
+function waitForOfficialPdf(index, signal) {
+  signal.throwIfAborted();
+  const note = new URL(selectedLinks[index]).pathname.split("/").at(-1);
+  const startedAt = Date.now();
+  const downloads = chrome.downloads;
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    const settle = (error, file) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      downloads.onChanged.removeListener(changed);
+      chrome.tabs.onRemoved.removeListener(closed);
+      if (error) reject(error);
+      else resolve(file);
+    };
+    const abort = () => settle(signal.reason);
+    const closed = id => {
+      if (id === downloadTab) settle(new Error("A aba da nota foi fechada. Reabra a fila para retomar."));
+    };
+    const changed = async ({id, state}) => {
+      if (!["complete", "interrupted"].includes(state?.current)) return;
+      try {
+        const [item] = await downloads.search({id});
+        if (!isCurrentDanfse(item, note, startedAt)) return;
+        if (item.state !== "complete" || !/\.pdf$/i.test(item.filename) || item.fileSize === 0) {
+          settle(new Error("O PDF desta nota não terminou de baixar. Retome a fila para tentar novamente."));
+          return;
+        }
+        settle(null, {name:item.filename.split(/[\\/]/).at(-1), size:item.fileSize});
+      } catch (error) {
+        settle(error);
+      }
+    };
+    const timer = setTimeout(() => settle(new Error(
+      "O navegador não confirmou o download desta nota. Confira o portal e retome a fila.")), 8 * 60_000);
+    signal.addEventListener("abort", abort, {once:true});
+    chrome.tabs.onRemoved.addListener(closed);
+    downloads.onChanged.addListener(changed);
+    openPortalDownload(index, signal).then(requested => {
+      if (finished) return;
+      setStatus(requested ? "Aguardando o PDF da nota " + (index + 1) + ". Conclua a validação se o portal pedir." :
+        "Clique em PDF na nota. A fila continua assim que o download terminar.");
+    }).catch(error => settle(error));
+  });
+}
+
+const batchTab = await chrome.tabs.getCurrent();
+automatico.addEventListener("click", async () => {
+  if (controller || !selectedLinks.length) return;
+  const signal = begin();
+  cancelar.textContent = "Pausar fila";
+  try {
+    const enabled = await chrome.permissions.request({permissions:["downloads"]});
+    if (!enabled) {
+      setStatus("Para avançar sozinho, o lote precisa acompanhar os downloads. Você pode seguir pelos botões manuais.", true);
+      return;
+    }
+    clearPreview();
+    progresso.max = selectedLinks.length;
+    progresso.value = completedDownloads.size;
+    for (let index = 0; index < selectedLinks.length; index++) {
+      if (completedDownloads.has(index)) continue;
+      const downloaded = await waitForOfficialPdf(index, signal);
+      completedDownloads.set(index, downloaded);
+      progresso.value = completedDownloads.size;
+      renderQueue();
+    }
+    if (batchTab?.id !== undefined) await chrome.tabs.update(batchTab.id, {active:true});
+    if (downloadFolder) {
+      await preparePreview(await filesFromFolder(), signal);
+    } else {
+      setStatus("Todos os DANFSe foram baixados. Escolha a pasta dos downloads ou selecione os PDFs para gerar a prévia.");
+    }
+  } catch (error) {
+    setStatus(signal.aborted ? "Fila pausada. Os PDFs baixados seguem no lote." : error.message, !signal.aborted);
+  } finally {
+    finish();
+  }
+});
+
+async function filesFromFolder() {
+  const files = [];
+  for (let index = 0; index < selectedLinks.length; index++) {
+    const record = completedDownloads.get(index);
+    try {
+      const handle = await downloadFolder.getFileHandle(record.name);
+      const file = await handle.getFile();
+      if (record.size > 0 && file.size !== record.size) throw new Error("Tamanho diferente");
+      files.push(file);
+    } catch {
+      throw new Error("O PDF da nota " + (index + 1) + " não está na pasta escolhida. Confira a pasta ou selecione os PDFs manualmente.");
+    }
+  }
+  return files;
+}
+
+pasta.addEventListener("click", async () => {
+  if (controller) return;
+  const signal = begin();
+  try {
+    downloadFolder = await window.showDirectoryPicker({mode:"read", startIn:"downloads"});
+    estadoPasta.textContent = "Pasta escolhida. A extensão usa os PDFs baixados pelo lote para montar a prévia.";
+    renderQueue();
+    if (completedDownloads.size === selectedLinks.length) await preparePreview(await filesFromFolder(), signal);
+  } catch (error) {
+    if (error.name !== "AbortError") setStatus(error.message, true);
+  } finally {
+    finish();
+  }
+});
+
+usarPasta.addEventListener("click", async () => {
+  if (controller || !downloadFolder || completedDownloads.size !== selectedLinks.length) return;
+  const signal = begin();
+  try {
+    await preparePreview(await filesFromFolder(), signal);
+  } catch (error) {
+    setStatus(error.message, !signal.aborted);
+  } finally {
+    finish();
+  }
+});
 
 proximo.addEventListener("click", () => openOfficialDownload(currentNote + 1));
 reabrir.addEventListener("click", () => openOfficialDownload(currentNote));
@@ -265,7 +417,9 @@ async function assemble(files, signal) {
 
 function begin() {
   controller = new AbortController();
-  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior]) control.disabled = true;
+  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior, automatico, pasta, usarPasta]) {
+    control.disabled = true;
+  }
   cancelar.hidden = progresso.hidden = false;
   progresso.removeAttribute("value");
   return controller.signal;
@@ -273,13 +427,17 @@ function begin() {
 
 function finish() {
   controller = undefined;
-  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior]) control.disabled = false;
+  for (const control of [...dateControls, buscar, arquivos, gerar, proximo, reabrir, anterior, automatico, pasta, usarPasta]) {
+    control.disabled = false;
+  }
   cancelar.hidden = progresso.hidden = true;
+  cancelar.textContent = "Cancelar";
 }
 
 function resetList() {
   selectedTotal = undefined;
   selectedLinks = [];
+  completedDownloads.clear();
   currentNote = -1;
   element("lista").hidden = true;
   element("paginas").replaceChildren();
@@ -351,31 +509,34 @@ form.addEventListener("submit", async event => {
   }
 });
 
+async function preparePreview(files, signal) {
+  clearPreview();
+  if (!globalThis.PDFLib) {
+    throw new Error("A biblioteca de PDF não foi carregada. Atualize a extensão e reabra esta tela.");
+  }
+  const {bytes, pages, multipage} = await assemble(files, signal);
+  signal.throwIfAborted();
+  previewUrl = URL.createObjectURL(new Blob([bytes], {type:"application/pdf"}));
+  previa.src = previewUrl;
+  element("abrir").href = previewUrl;
+  const download = element("baixar");
+  download.href = previewUrl;
+  download.download = "DANFSe-lote.pdf";
+  previa.hidden = acoes.hidden = false;
+  const mismatch = selectedTotal !== undefined && selectedTotal !== files.length;
+  setStatus(files.length + (files.length === 1 ? " PDF" : " PDFs") +
+    " · " + pages + (pages === 1 ? " página." : " páginas.") +
+    (multipage ? " Os DANFSe com páginas adicionais foram mantidos completos." : "") +
+    (mismatch ? " O portal listou " + selectedTotal + " notas no período. Confira os PDFs escolhidos." : ""), mismatch);
+}
+
 element("montar").addEventListener("submit", async event => {
   event.preventDefault();
   if (controller || !arquivos.files.length) return;
-  clearPreview();
-  if (!globalThis.PDFLib) {
-    setStatus("A biblioteca de PDF não foi carregada. Atualize a extensão e reabra esta tela.", true);
-    return;
-  }
   const files = [...arquivos.files];
   const signal = begin();
   try {
-    const {bytes, pages, multipage} = await assemble(files, signal);
-    signal.throwIfAborted();
-    previewUrl = URL.createObjectURL(new Blob([bytes], {type:"application/pdf"}));
-    previa.src = previewUrl;
-    element("abrir").href = previewUrl;
-    const download = element("baixar");
-    download.href = previewUrl;
-    download.download = "DANFSe-lote.pdf";
-    previa.hidden = acoes.hidden = false;
-    const mismatch = selectedTotal !== undefined && selectedTotal !== files.length;
-    setStatus(files.length + (files.length === 1 ? " PDF selecionado" : " PDFs selecionados") +
-      " · " + pages + (pages === 1 ? " página." : " páginas.") +
-      (multipage ? " Os DANFSe com páginas adicionais foram mantidos completos." : "") +
-      (mismatch ? " O portal listou " + selectedTotal + " notas no período. Confira os PDFs escolhidos." : ""), mismatch);
+    await preparePreview(files, signal);
   } catch (error) {
     setStatus(signal.aborted ? "Preparação cancelada." : error.name === "TimeoutError" ?
       "O portal demorou para responder. Tente novamente." : error.message, !signal.aborted);

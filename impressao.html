@@ -40,11 +40,17 @@
         <p id="quantidade"></p>
         <p id="fila" aria-live="polite"></p>
         <div class="botoes-fila">
-          <button id="proximo" type="button">Abrir primeiro DANFSe</button>
+          <button id="automatico" type="button">Iniciar fila automática</button>
+          <button id="proximo" class="secundario" type="button">Abrir primeiro DANFSe</button>
           <button id="reabrir" class="secundario" type="button" hidden>Reabrir esta nota</button>
           <button id="anterior" class="secundario" type="button" hidden>Nota anterior</button>
         </div>
-        <p>Conclua a validação no portal quando for solicitada. Depois de salvar o PDF, volte a esta aba para seguir para a próxima nota.</p>
+        <p>Na fila automática, conclua a validação no portal e salve o PDF se o navegador pedir. A próxima nota abre assim que o download termina.</p>
+        <div class="botoes-fila">
+          <button id="pasta" class="secundario" type="button">Escolher pasta dos downloads</button>
+          <button id="usar-pasta" class="secundario" type="button" hidden>Gerar prévia pela pasta</button>
+        </div>
+        <p id="estado-pasta">Escolha a pasta onde os PDFs serão salvos para gerar a prévia automaticamente ao fim da fila.</p>
         <details><summary>Páginas no portal</summary><ul id="paginas"></ul></details>
       </div>
       <form id="montar">
