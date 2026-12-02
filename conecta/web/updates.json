@@ -12,8 +12,8 @@
     "versionCode": 7
   },
   "extension": {
-    "version": "0.9.7",
+    "version": "0.9.8",
     "url": "https://nfse-conecta.pages.dev/downloads/NFSe-Automatico.zip",
-    "sha256": "8029457bfde71b50509770ca82c8285685496ccf07c3ff4496933a2d3513b938"
+    "sha256": "c35b814efc35635e4e99d7d8205091e41f88cfa1fcadc3372457a7230f921d52"
   }
 }

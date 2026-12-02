@@ -9,69 +9,109 @@
   <script src="impressao.js" type="module"></script>
 </head>
 <body>
-  <header>
-    <div class="marca"><img src="icons/icon-48.png" alt="" width="36" height="36"> NFS-e Automático</div>
-    <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Emitidas" target="_blank" rel="noopener">Notas emitidas no portal ↗</a>
+  <header class="barra">
+    <div class="barra-conteudo">
+      <div class="marca"><img src="icons/icon-48.png" alt="" width="32" height="32"> NFS-e Automático</div>
+      <a class="link-portal" href="https://www.nfse.gov.br/EmissorNacional/Notas/Emitidas" target="_blank" rel="noopener">Abrir portal <span aria-hidden="true">↗</span></a>
+    </div>
   </header>
   <main>
-    <section class="painel" aria-labelledby="title">
-      <h1 id="title">Imprimir notas emitidas</h1>
-      <p>Busque as notas pela data de geração e reúna os DANFSe oficiais em um PDF para imprimir.</p>
-      <form id="periodo">
-        <div class="campo-data">
-          <label for="inicio">Data inicial</label>
-          <div class="entrada-data">
-            <input id="inicio" type="text" inputmode="numeric" maxlength="10" placeholder="DD/MM/AAAA" autocomplete="off" required>
-            <input id="calendario-inicio" class="seletor-data" type="date" tabindex="-1" aria-hidden="true">
-            <button id="abrir-inicio" class="secundario" type="button" aria-label="Calendário da data inicial" title="Calendário da data inicial">▦</button>
+    <div class="introducao">
+      <h1>Imprimir notas emitidas</h1>
+      <p>Reúna os DANFSe oficiais em um único PDF para conferir e imprimir.</p>
+    </div>
+    <div class="area">
+      <section class="cartao consulta" aria-labelledby="titulo-periodo">
+        <div class="consulta-principal">
+          <h2 id="titulo-periodo">Período de emissão</h2>
+          <form id="periodo">
+            <div class="campo-data">
+              <label for="inicio">Data inicial</label>
+              <div class="entrada-data">
+                <input id="inicio" type="text" inputmode="numeric" maxlength="10" placeholder="DD/MM/AAAA" autocomplete="off" required>
+                <input id="calendario-inicio" class="seletor-data" type="date" tabindex="-1" aria-hidden="true">
+                <button id="abrir-inicio" class="botao-calendario" type="button" aria-label="Calendário da data inicial" title="Calendário da data inicial"><span class="icone-calendario" aria-hidden="true"></span></button>
+              </div>
+            </div>
+            <div class="campo-data">
+              <label for="fim">Data final</label>
+              <div class="entrada-data">
+                <input id="fim" type="text" inputmode="numeric" maxlength="10" placeholder="DD/MM/AAAA" autocomplete="off" required>
+                <input id="calendario-fim" class="seletor-data" type="date" tabindex="-1" aria-hidden="true">
+                <button id="abrir-fim" class="botao-calendario" type="button" aria-label="Calendário da data final" title="Calendário da data final"><span class="icone-calendario" aria-hidden="true"></span></button>
+              </div>
+            </div>
+            <button id="buscar" class="secundario" type="submit">Buscar notas</button>
+          </form>
+          <div id="lista" class="lote" hidden>
+            <div class="lote-principal">
+              <div>
+                <p id="quantidade"></p>
+                <p id="fila" aria-live="polite"></p>
+              </div>
+              <button id="direto" type="button">Iniciar prévia em lote</button>
+            </div>
+            <p class="ajuda-fila">Resolva cada CAPTCHA e clique em <strong>Confirmar</strong> no portal. A extensão abre a próxima nota quando o PDF estiver pronto.</p>
+            <details class="paginas-portal">
+              <summary>Páginas no portal</summary>
+              <ul id="paginas"></ul>
+            </details>
+          </div>
+          <div class="atividade">
+            <progress id="progresso" aria-label="Andamento da preparação" hidden></progress>
+            <div class="atividade-mensagem">
+              <p id="estado" role="status" aria-live="polite"></p>
+              <button id="cancelar" type="button" class="secundario" hidden>Cancelar</button>
+              <button id="recarregar" class="secundario" type="button" hidden>Recarregar extensão</button>
+            </div>
           </div>
         </div>
-        <div class="campo-data">
-          <label for="fim">Data final</label>
-          <div class="entrada-data">
-            <input id="fim" type="text" inputmode="numeric" maxlength="10" placeholder="DD/MM/AAAA" autocomplete="off" required>
-            <input id="calendario-fim" class="seletor-data" type="date" tabindex="-1" aria-hidden="true">
-            <button id="abrir-fim" class="secundario" type="button" aria-label="Calendário da data final" title="Calendário da data final">▦</button>
-          </div>
-        </div>
-        <button id="buscar" type="submit">Buscar notas</button>
-      </form>
-      <div id="lista" hidden>
-        <p id="quantidade"></p>
-        <p id="fila" aria-live="polite"></p>
-        <div class="botoes-fila">
-          <button id="direto" type="button">Iniciar prévia em lote</button>
-        </div>
-        <p>Resolva cada CAPTCHA e clique em Confirmar no portal. A extensão reúne os DANFSe oficiais em uma prévia e abre a próxima nota.</p>
-        <details>
+        <details class="opcoes">
           <summary>Opções de download</summary>
-          <div class="botoes-fila">
-            <button id="automatico" class="secundario" type="button">Baixar PDFs em fila</button>
-            <button id="proximo" class="secundario" type="button">Abrir primeiro DANFSe</button>
-            <button id="reabrir" class="secundario" type="button" hidden>Reabrir esta nota</button>
-            <button id="anterior" class="secundario" type="button" hidden>Nota anterior</button>
-            <button id="pasta" class="secundario" type="button">Escolher pasta dos downloads</button>
-            <input id="arquivos-pasta" type="file" webkitdirectory multiple hidden>
+          <div class="opcoes-conteudo">
+            <div id="downloads-notas" hidden>
+              <div class="botoes-fila">
+                <button id="automatico" class="secundario" type="button">Baixar PDFs em fila</button>
+                <button id="proximo" class="secundario" type="button">Abrir primeiro DANFSe</button>
+                <button id="reabrir" class="secundario" type="button" hidden>Reabrir esta nota</button>
+                <button id="anterior" class="secundario" type="button" hidden>Nota anterior</button>
+                <button id="pasta" class="secundario" type="button">Escolher pasta dos downloads</button>
+                <input id="arquivos-pasta" type="file" webkitdirectory multiple hidden>
+              </div>
+              <p id="estado-pasta"></p>
+            </div>
+            <form id="montar">
+              <div class="campo-arquivos">
+                <label class="seletor-arquivos">
+                  <input id="arquivos" type="file" accept="application/pdf,.pdf" multiple required aria-describedby="arquivos-selecionados">
+                  <span>Escolher PDFs já baixados</span>
+                </label>
+                <p id="arquivos-selecionados" aria-live="polite">Nenhum arquivo selecionado</p>
+              </div>
+              <button id="gerar" class="secundario" type="submit">Gerar prévia do PDF</button>
+            </form>
           </div>
-          <p id="estado-pasta"></p>
         </details>
-        <details><summary>Páginas no portal</summary><ul id="paginas"></ul></details>
-      </div>
-      <form id="montar">
-        <label for="arquivos">DANFSe baixados do portal<input id="arquivos" type="file" accept="application/pdf,.pdf" multiple required></label>
-        <button id="gerar" type="submit">Gerar prévia do PDF</button>
-      </form>
-      <button id="cancelar" type="button" class="secundario" hidden>Cancelar</button>
-      <progress id="progresso" aria-label="Andamento da preparação" hidden></progress>
-      <p id="estado" role="status" aria-live="polite"></p>
-      <button id="recarregar" class="secundario" type="button" hidden>Recarregar extensão</button>
-      <div id="acoes" hidden>
-        <a id="abrir" class="botao" target="_blank" rel="noopener">Abrir PDF para imprimir ↗</a>
-        <a id="baixar" class="botao secundario" download>Baixar PDF</a>
-        <p>Na prévia, use o ícone de impressão. Para uma folha por página, selecione 1 página por folha e impressão em um lado.</p>
-      </div>
-    </section>
-    <iframe id="previa" title="Prévia do lote de notas emitidas" hidden></iframe>
+      </section>
+      <section id="cartao-previa" class="cartao cartao-previa" aria-labelledby="titulo-previa">
+        <div class="previa-cabecalho">
+          <div>
+            <h2 id="titulo-previa" tabindex="-1">Prévia do PDF</h2>
+            <p id="resumo-previa" role="status" aria-live="polite"></p>
+          </div>
+          <div id="acoes" class="acoes-previa" hidden>
+            <a id="abrir" class="botao" target="_blank" rel="noopener">Abrir PDF para imprimir ↗</a>
+            <a id="baixar" class="botao secundario" download>Baixar PDF</a>
+          </div>
+        </div>
+        <div id="previa-vazia" class="previa-vazia">
+          <div class="papel" aria-hidden="true"><span></span></div>
+          <p>Os PDFs do lote aparecem aqui após a confirmação no portal.</p>
+        </div>
+        <iframe id="previa" title="Prévia do lote de notas emitidas" hidden></iframe>
+        <p id="dica-impressao" class="dica-impressao" hidden>Para imprimir uma página em cada folha, selecione <strong>1 página por folha</strong> e impressão em um lado.</p>
+      </section>
+    </div>
   </main>
 </body>
 </html>

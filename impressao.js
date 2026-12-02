@@ -16,6 +16,10 @@ const estado = element("estado");
 const recarregar = element("recarregar");
 const acoes = element("acoes");
 const previa = element("previa");
+const previaVazia = element("previa-vazia");
+const resumoPrevia = element("resumo-previa");
+const dicaImpressao = element("dica-impressao");
+const downloadsNotas = element("downloads-notas");
 const proximo = element("proximo");
 const reabrir = element("reabrir");
 const anterior = element("anterior");
@@ -74,8 +78,10 @@ function setStatus(message, error = false) {
 }
 
 function clearPreview() {
-  acoes.hidden = true;
-  previa.hidden = true;
+  acoes.hidden = previa.hidden = dicaImpressao.hidden = true;
+  previaVazia.hidden = false;
+  resumoPrevia.textContent = "";
+  resumoPrevia.classList.remove("erro");
   previa.removeAttribute("src");
   element("abrir").removeAttribute("href");
   element("baixar").removeAttribute("href");
@@ -192,17 +198,18 @@ async function collectLinks(start, end, signal) {
 
 function renderQueue() {
   const opened = currentNote >= 0;
-  element("fila").textContent = opened ? "Nota " + (currentNote + 1) + " de " + selectedLinks.length :
-    "Inicie a prévia para abrir a primeira nota.";
+  const ready = previewFiles.size === selectedLinks.length;
+  const fila = element("fila");
+  fila.textContent = ready ? "Lote completo" : opened ? "Nota " + (currentNote + 1) + " de " + selectedLinks.length : "";
   if (previewFiles.size) {
-    element("fila").textContent += " · " + previewFiles.size + " de " + selectedLinks.length + " PDFs na prévia";
+    fila.textContent += " · " + previewFiles.size + " de " + selectedLinks.length + " PDFs na prévia";
   }
   if (completedDownloads.size) {
-    element("fila").textContent += " · " + completedDownloads.size + " de " + selectedLinks.length + " PDFs baixados";
+    fila.textContent += " · " + completedDownloads.size + " de " + selectedLinks.length + " PDFs baixados";
   }
   automatico.hidden = completedDownloads.size === selectedLinks.length;
   automatico.textContent = completedDownloads.size ? "Continuar downloads" : "Baixar PDFs em fila";
-  direto.textContent = previewFiles.size === selectedLinks.length ? "Abrir prévia do lote" :
+  direto.textContent = ready ? "Abrir prévia do lote" :
     previewFiles.size ? "Continuar prévia em lote" : "Iniciar prévia em lote";
   const allDownloaded = selectedLinks.length > 0 && completedDownloads.size === selectedLinks.length;
   pasta.hidden = !canKeepFolder && !allDownloaded;
@@ -647,7 +654,7 @@ function resetList() {
   previewFiles.clear();
   currentNote = -1;
   recarregar.hidden = true;
-  element("lista").hidden = true;
+  element("lista").hidden = downloadsNotas.hidden = true;
   element("paginas").replaceChildren();
 }
 
@@ -659,6 +666,9 @@ for (const input of [inicio, fim]) input.addEventListener("change", () => {
   setStatus("");
 });
 arquivos.addEventListener("change", () => {
+  const count = arquivos.files.length;
+  element("arquivos-selecionados").textContent = count ?
+    count + (count === 1 ? " PDF selecionado" : " PDFs selecionados") : "Nenhum arquivo selecionado";
   clearPreview();
   setStatus("");
 });
@@ -708,7 +718,7 @@ form.addEventListener("submit", async event => {
       element("paginas").append(item);
     }
     renderQueue();
-    element("lista").hidden = false;
+    element("lista").hidden = downloadsNotas.hidden = false;
     setStatus("");
   } catch (error) {
     setStatus(signal.aborted ? "Consulta cancelada." : error.message, !signal.aborted);
@@ -730,12 +740,17 @@ async function preparePreview(files, signal) {
   const download = element("baixar");
   download.href = previewUrl;
   download.download = "DANFSe-lote.pdf";
-  previa.hidden = acoes.hidden = false;
+  previa.hidden = acoes.hidden = dicaImpressao.hidden = false;
+  previaVazia.hidden = true;
   const mismatch = selectedTotal !== undefined && selectedTotal !== files.length;
-  setStatus(files.length + (files.length === 1 ? " PDF" : " PDFs") +
+  setStatus("");
+  resumoPrevia.textContent = files.length + (files.length === 1 ? " PDF" : " PDFs") +
     " · " + pages + (pages === 1 ? " página." : " páginas.") +
     (multipage ? " Os DANFSe com páginas adicionais foram mantidos completos." : "") +
-    (mismatch ? " O portal listou " + selectedTotal + " notas no período. Confira os PDFs escolhidos." : ""), mismatch);
+    (mismatch ? " O portal listou " + selectedTotal + " notas no período. Confira os PDFs escolhidos." : "");
+  resumoPrevia.classList.toggle("erro", mismatch);
+  element("titulo-previa").focus({preventScroll:true});
+  element("cartao-previa").scrollIntoView({block:"start"});
 }
 
 element("montar").addEventListener("submit", async event => {
