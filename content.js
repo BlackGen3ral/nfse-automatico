@@ -128,19 +128,145 @@
   button.textContent = "Imprimir notas em lote";
   button.style.marginInlineStart = "8px";
   filterButton.after(button);
-  button.addEventListener("click", async () => {
-    button.disabled = true;
+  async function openPrint(notes) {
     try {
       const start = document.getElementById("datainicio")?.value;
       const end = document.getElementById("datafim")?.value;
-      const result = await chrome.runtime.sendMessage({type:"nfse:open-issued-print", start, end});
-      if (!result?.ok) button.textContent = "Reabra a extensão para imprimir";
+      const result = await chrome.runtime.sendMessage({type:"nfse:open-issued-print", start, end, notes});
+      return !!result?.ok;
     } catch {
-      button.textContent = "Recarregue a página e tente novamente";
-    } finally {
-      button.disabled = false;
+      return false;
     }
+  }
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    if (!await openPrint()) button.textContent = "Recarregue a página e tente novamente";
+    button.disabled = false;
   });
+
+  void addPrintSelection();
+  async function addPrintSelection() {
+    const heading = [...document.querySelectorAll("table th")].find(cell => cell.textContent.includes("Emitida para"));
+    const table = heading?.closest("table");
+    if (!table) return;
+    const rows = [...table.tBodies].flatMap(body => [...body.rows]);
+    const view = /^\/EmissorNacional\/Notas\/Visualizar\/Index\/([a-z0-9]{1,64})$/i;
+    const stored = await chrome.runtime.sendMessage({type:"nfse:issued-selection"}).catch(() => null);
+    const selected = new Set(stored?.notes ?? []);
+    const rowBoxes = [];
+    let opening = false;
+
+    function checkbox(text) {
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.setAttribute("aria-label", text);
+      input.title = text;
+      Object.assign(input.style, {width:"17px", height:"17px", margin:"0", verticalAlign:"middle",
+        position:"static", opacity:"1", accentColor:"#127455", cursor:"pointer"});
+      return input;
+    }
+    function noteFromRow(row) {
+      const keys = new Set([...row.querySelectorAll("a[href]")].flatMap(link => {
+        const url = URL.parse(link.href);
+        if (url?.origin !== location.origin || url.search || url.hash || url.username || url.password) return [];
+        return view.exec(url.pathname)?.slice(1) ?? [];
+      }));
+      if (keys.size === 1) return [...keys][0];
+    }
+    const entries = rows.map(row => ({row, note:noteFromRow(row)}));
+    if (!entries.some(entry => entry.note) && !selected.size) return;
+
+    const all = checkbox("Selecionar todas as notas desta página");
+    const header = document.createElement("th");
+    header.scope = "col";
+    Object.assign(header.style, {width:"43px", textAlign:"center", verticalAlign:"middle"});
+    header.append(all);
+    heading.parentElement.prepend(header);
+
+    const toolbar = document.createElement("div");
+    toolbar.id = "nfse-print-selection";
+    Object.assign(toolbar.style, {display:"flex", flexWrap:"wrap", alignItems:"center",
+      gap:"10px", margin:"10px 0", minHeight:"34px"});
+    const count = document.createElement("span");
+    count.setAttribute("role", "status");
+    count.style.color = "#315f50";
+    const print = document.createElement("button");
+    print.type = "button";
+    print.className = "btn btn-success btn-sm";
+    print.textContent = "Imprimir selecionadas";
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "btn btn-link btn-sm";
+    clear.textContent = "Limpar seleção";
+    toolbar.append(print, count, clear);
+    table.before(toolbar);
+
+    for (const {row, note} of entries) {
+      if (row.cells.length === 1 && row.cells[0].hasAttribute("colspan")) {
+        row.cells[0].colSpan++;
+        continue;
+      }
+      const date = row.cells[0]?.textContent.trim();
+      const recipient = row.cells[heading.cellIndex - 1]?.textContent.trim();
+      const cell = row.insertCell(0);
+      Object.assign(cell.style, {textAlign:"center", verticalAlign:"middle"});
+      if (!note) continue;
+      const input = checkbox("Selecionar nota" + (date ? " de " + date : "") + (recipient ? " · " + recipient : ""));
+      cell.append(input);
+      rowBoxes.push({input, note});
+      input.addEventListener("change", () => {
+        if (input.checked) selected.add(note);
+        else selected.delete(note);
+        updateSelection();
+      });
+    }
+
+    function refresh() {
+      let checked = 0;
+      const visible = new Set();
+      for (const {input, note} of rowBoxes) {
+        input.checked = selected.has(note);
+        if (input.checked) {
+          checked++;
+          visible.add(note);
+        }
+      }
+      const elsewhere = selected.size - visible.size;
+      all.disabled = !rowBoxes.length;
+      all.checked = checked > 0 && checked === rowBoxes.length;
+      all.indeterminate = checked > 0 && checked < rowBoxes.length;
+      print.disabled = opening || !selected.size;
+      clear.style.display = selected.size ? "" : "none";
+      count.textContent = (selected.size === 1 ? "1 nota selecionada" : selected.size + " notas selecionadas") +
+        (elsewhere ? " · " + elsewhere + " fora desta página" : "");
+    }
+    function updateSelection() {
+      refresh();
+      void chrome.runtime.sendMessage({type:"nfse:issued-selection", notes:[...selected]}).catch(() => {});
+    }
+
+    all.addEventListener("change", () => {
+      for (const {note} of rowBoxes) {
+        if (all.checked) selected.add(note);
+        else selected.delete(note);
+      }
+      updateSelection();
+    });
+    clear.addEventListener("click", () => {
+      selected.clear();
+      updateSelection();
+    });
+    print.addEventListener("click", async () => {
+      if (opening || !selected.size) return;
+      opening = true;
+      print.disabled = true;
+      const ok = await openPrint([...selected]);
+      opening = false;
+      refresh();
+      if (!ok) count.textContent = "Não foi possível abrir a prévia. Recarregue a página e tente novamente.";
+    });
+    refresh();
+  }
 })();
 
 (() => {

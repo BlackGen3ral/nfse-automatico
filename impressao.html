@@ -23,7 +23,10 @@
     <div class="area">
       <section class="cartao consulta" aria-labelledby="titulo-periodo">
         <div class="consulta-principal">
-          <h2 id="titulo-periodo">Período de emissão</h2>
+          <div class="lote-principal">
+            <h2 id="titulo-periodo">Período de emissão</h2>
+            <button id="voltar-lista" class="secundario" type="button" hidden>Voltar à lista do portal</button>
+          </div>
           <form id="periodo">
             <div class="campo-data">
               <label for="inicio">Data inicial</label>
@@ -52,7 +55,7 @@
               <button id="direto" type="button">Iniciar prévia em lote</button>
             </div>
             <p class="ajuda-fila">Resolva cada CAPTCHA e clique em <strong>Confirmar</strong> no portal. A extensão abre a próxima nota quando o PDF estiver pronto.</p>
-            <details class="paginas-portal">
+            <details id="paginas-portal" class="paginas-portal">
               <summary>Páginas no portal</summary>
               <ul id="paginas"></ul>
             </details>

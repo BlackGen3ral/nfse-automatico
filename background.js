@@ -30,22 +30,57 @@
 })();
 
 const key = (id) => "nfseFlow:" + id;
+const issuedSelectionKey = id => "nfseIssuedSelection:" + id;
+const printSelectionKey = id => "nfsePrintSelection:" + id;
+
+function validNoteKeys(keys) {
+  return Array.isArray(keys) && keys.every(value => typeof value === "string" && /^[a-z0-9]{1,64}$/i.test(value));
+}
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (message.type !== "nfse:open-issued-print" || !Number.isInteger(sender.tab?.id)) return;
+  if (!["nfse:open-issued-print", "nfse:issued-selection"].includes(message.type) ||
+      !Number.isInteger(sender.tab?.id) || sender.frameId !== 0) return;
   if (!/^https:\/\/www\.nfse\.gov\.br\/EmissorNacional\/Notas\/Emitidas\/?(?:[?#]|$)/i.test(sender.url || "")) return;
-  const page = new URL(chrome.runtime.getURL("impressao.html"));
-  page.searchParams.set("tab", sender.tab.id);
-  for (const key of ["start","end"]) {
-    if (typeof message[key] === "string" && /^\d{2}\/\d{2}\/\d{4}$/.test(message[key])) {
-      page.searchParams.set(key, message[key]);
+  async function handle() {
+    if (message.type === "nfse:issued-selection") {
+      const storageKey = issuedSelectionKey(sender.tab.id);
+      if (message.notes === undefined) {
+        return {ok:true, notes:(await chrome.storage.session.get(storageKey))[storageKey] ?? []};
+      }
+      if (!validNoteKeys(message.notes)) return {ok:false};
+      await chrome.storage.session.set({[storageKey]:[...new Set(message.notes)]});
+      return {ok:true};
+    }
+    const page = new URL(chrome.runtime.getURL("impressao.html"));
+    page.searchParams.set("tab", sender.tab.id);
+    for (const key of ["start","end"]) {
+      if (typeof message[key] === "string" && /^\d{2}\/\d{2}\/\d{4}$/.test(message[key])) {
+        page.searchParams.set(key, message[key]);
+      }
+    }
+    const response = await fetch(chrome.runtime.getURL("impressao.html"));
+    if (!response.ok) return {ok:false};
+    if (message.notes === undefined) {
+      await chrome.tabs.create({url:page.href});
+      return {ok:true};
+    }
+    if (!validNoteKeys(message.notes) || !message.notes.length) return {ok:false};
+    const tab = await chrome.tabs.create({url:"about:blank", active:false, windowId:sender.tab.windowId});
+    try {
+      await chrome.storage.session.set({[printSelectionKey(tab.id)]:[...new Set(message.notes)]});
+      page.searchParams.set("selection", "1");
+      await chrome.tabs.update(tab.id, {url:page.href, active:true});
+      return {ok:true};
+    } catch (error) {
+      await chrome.tabs.remove(tab.id).catch(() => {});
+      throw error;
     }
   }
-  fetch(chrome.runtime.getURL("impressao.html")).then(async response => {
-    if (!response.ok) throw new Error("Página indisponível");
-    await chrome.tabs.create({url:page.href});
-    respond({ok:true});
-  }).catch(() => respond({ok:false}));
+  handle().then(respond, () => respond({ok:false}));
   return true;
+});
+chrome.tabs.onRemoved.addListener(id => {
+  chrome.storage.session.remove([issuedSelectionKey(id), printSelectionKey(id)]).catch(() => {});
 });
 const draftKey = (id) => "nfsePopupDraft:" + id;
 const queues = new Map();

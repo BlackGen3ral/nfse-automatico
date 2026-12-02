@@ -51,6 +51,8 @@ function fromBR(value) {
 
 const params = new URL(location.href).searchParams;
 const sourceTab = params.has("tab") ? Number(params.get("tab")) : null;
+const fromSelection = params.get("selection") === "1";
+form.hidden = fromSelection;
 const now = new Date();
 const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
 const todayISO = iso(today);
@@ -334,6 +336,36 @@ function waitForOfficialPdf(index, signal) {
 
 const batchTab = await chrome.tabs.getCurrent();
 const downloadsPermission = {permissions:["downloads"]};
+
+async function loadPortalSelection() {
+  const back = element("voltar-lista");
+  element("titulo-periodo").textContent = "Notas selecionadas";
+  back.hidden = false;
+  back.addEventListener("click", async () => {
+    try {
+      const tab = await chrome.tabs.get(sourceTab);
+      if (tab.url?.startsWith(portal + issuedPath)) {
+        await chrome.tabs.update(tab.id, {active:true});
+        return;
+      }
+    } catch {}
+    await chrome.tabs.create({url:portal + issuedPath});
+  });
+  const storageKey = "nfsePrintSelection:" + batchTab?.id;
+  const stored = await chrome.storage.session.get(storageKey).catch(() => ({}));
+  const notes = stored[storageKey];
+  if (!Array.isArray(notes) || !notes.length ||
+      !notes.every(value => typeof value === "string" && /^[a-z0-9]{1,64}$/i.test(value))) {
+    setStatus("A seleção não está mais disponível. Volte ao portal e marque as notas novamente.", true);
+    return;
+  }
+  selectedLinks = [...new Set(notes)].map(note => portal + "/EmissorNacional/Notas/Visualizar/Index/" + note);
+  selectedTotal = selectedLinks.length;
+  element("quantidade").textContent = selectedTotal === 1 ? "1 nota selecionada." : selectedTotal + " notas selecionadas.";
+  element("paginas-portal").hidden = true;
+  renderQueue();
+  element("lista").hidden = downloadsNotas.hidden = false;
+}
 
 function installPreviewHandler(expectedPage) {
   if (location.href !== expectedPage) return false;
@@ -767,3 +799,5 @@ element("montar").addEventListener("submit", async event => {
     finish();
   }
 });
+
+if (fromSelection) void loadPortalSelection();
