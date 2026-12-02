@@ -365,6 +365,12 @@ async function loadPortalSelection() {
   element("paginas-portal").hidden = true;
   renderQueue();
   element("lista").hidden = downloadsNotas.hidden = false;
+  if (params.get("auto") === "1") {
+    const page = new URL(location.href);
+    page.searchParams.delete("auto");
+    history.replaceState(null, "", page);
+    void startPreview();
+  }
 }
 
 function installPreviewHandler(expectedPage) {
@@ -463,7 +469,7 @@ async function receivePreview(index, signal) {
   });
 }
 
-direto.addEventListener("click", async () => {
+async function startPreview() {
   if (controller || !selectedLinks.length) return;
   if (!chrome.scripting?.executeScript) {
     showReloadRecovery("Recarregue a extensão para habilitar a prévia em lote.");
@@ -490,7 +496,8 @@ direto.addEventListener("click", async () => {
   } finally {
     finish();
   }
-});
+}
+direto.addEventListener("click", startPreview);
 
 function showReloadRecovery(message = "O navegador ainda carregou uma versão sem a permissão de downloads. Recarregue a extensão e reabra Imprimir notas emitidas pelo portal.") {
   setStatus(message, true);

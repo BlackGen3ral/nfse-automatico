@@ -69,6 +69,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     try {
       await chrome.storage.session.set({[printSelectionKey(tab.id)]:[...new Set(message.notes)]});
       page.searchParams.set("selection", "1");
+      page.searchParams.set("auto", "1");
       await chrome.tabs.update(tab.id, {url:page.href, active:true});
       return {ok:true};
     } catch (error) {

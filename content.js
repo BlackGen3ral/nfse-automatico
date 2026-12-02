@@ -194,11 +194,14 @@
     print.type = "button";
     print.className = "btn btn-success btn-sm";
     print.textContent = "Imprimir selecionadas";
+    const togglePage = document.createElement("button");
+    togglePage.type = "button";
+    togglePage.className = "btn btn-default btn-sm";
     const clear = document.createElement("button");
     clear.type = "button";
     clear.className = "btn btn-link btn-sm";
     clear.textContent = "Limpar seleção";
-    toolbar.append(print, count, clear);
+    toolbar.append(print, togglePage, count, clear);
     table.before(toolbar);
 
     for (const {row, note} of entries) {
@@ -235,6 +238,8 @@
       all.disabled = !rowBoxes.length;
       all.checked = checked > 0 && checked === rowBoxes.length;
       all.indeterminate = checked > 0 && checked < rowBoxes.length;
+      togglePage.disabled = all.disabled;
+      togglePage.textContent = all.checked ? "Desmarcar esta página" : "Marcar todas desta página";
       print.disabled = opening || !selected.size;
       clear.style.display = selected.size ? "" : "none";
       count.textContent = (selected.size === 1 ? "1 nota selecionada" : selected.size + " notas selecionadas") +
@@ -245,13 +250,15 @@
       void chrome.runtime.sendMessage({type:"nfse:issued-selection", notes:[...selected]}).catch(() => {});
     }
 
-    all.addEventListener("change", () => {
+    function selectPage(checked) {
       for (const {note} of rowBoxes) {
-        if (all.checked) selected.add(note);
+        if (checked) selected.add(note);
         else selected.delete(note);
       }
       updateSelection();
-    });
+    }
+    all.addEventListener("change", () => selectPage(all.checked));
+    togglePage.addEventListener("click", () => selectPage(!all.checked));
     clear.addEventListener("click", () => {
       selected.clear();
       updateSelection();
